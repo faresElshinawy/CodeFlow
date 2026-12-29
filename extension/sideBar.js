@@ -98,7 +98,7 @@ class SideBar {
           spoken: `${feature.title}, ${feature.route}, ${amount(all, 'change')}, ${left} not reviewed`, children: feature.changes.map((one) => method(one, { id: feature.id, change: one.id })),
         };
       }),
-    })), { message: this.problem, description: list.from === 'HEAD' ? 'uncommitted' : 'with the last commit' });
+    })), { message: this.problem, description: list.compare.label });
 
     shared.show(list.shared.map((one) => ({ ...method(one, alone(one, 'shared')), description: `${lines(one)}  in ${amount(one.features.length, 'feature')}`, closed: true, children: one.features.map((feature) => ({ id: feature.id, label: feature.title, icon: 'type-hierarchy-sub', description: feature.group, go: { id: feature.id, change: one.id } })) })), { description: String(list.shared.length) });
     const file = (id) => {

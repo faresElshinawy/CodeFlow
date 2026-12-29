@@ -9,6 +9,8 @@ const { diffRows, count, shorten, toLines } = require('./code/diff');
 const { Ticks } = require('./review/ticks');
 const { Notes, nearest } = require('./review/notes');
 const { refusal } = require('./review/gitActions');
+const { isRead } = require('./code/files');
+const { NOW, resolve, versionKey } = require('./compare');
 
 const shortName = (name) => name.split('\\').at(-1);
 
@@ -18,7 +20,7 @@ class Session {
    * @param store keeps ticks and notes: { get(key, otherwise), update(key, value) }
    */
   constructor(repository, php, send, store = { get: (_, otherwise) => otherwise, update() {} }, wait = 300) {
-    Object.assign(this, { repository, send, wait, from: 'HEAD', turn: 0, model: null, flow: null });
+    Object.assign(this, { repository, send, wait, compare: NOW, versions: null, turn: 0, model: null, flow: null });
     this.index = new Index(php);
     this.ticks = new Ticks(store);
     this.notes = new Notes(store);
@@ -45,21 +47,25 @@ class Session {
     this.send({ type: 'busy', on: true });
     try {
       const hasGit = this.hasGit = await this.repository.hasGit(signal);
-      const [changes, files] = await Promise.all([hasGit ? this.repository.changes(this.from, signal) : [], this.repository.phpFiles(signal, hasGit)]);
+      const { compare } = this, versions = hasGit ? await resolve(this.repository, compare, signal) : { from: null, to: null, label: '' };
+      const [changes, { files, texts }] = await Promise.all([hasGit ? this.repository.changes(versions.from, versions.to, signal) : [],
+        versions.to ? this.repository.phpFilesAt(versions.to, (file) => isRead(file, this.index.exclude), signal) : this.repository.phpFiles(signal, hasGit).then((all) => ({ files: all }))]);
       let world = { now: new Map(), old: new Map() }, problem = null;
       try {
-        world = await this.index.load(this.repository.root, files, changes.map(({ oldPath, oldText }) => ({ path: oldPath, text: oldText })), signal);
+        world = await this.index.load(this.repository.root, files, changes.map(({ oldPath, oldText }) => ({ path: oldPath, text: oldText })), signal, texts);
       } catch (error) {
         if (signal.aborted) return;
         problem = { text: error.code === 'ENOENT' ? 'PHP was not found, so the files are listed without links between them.' : `PHP could not read the code: ${error.message.split('\n')[0]}`, settings: true };
       }
       if (turn !== this.turn) return;
+      this.versions = versions;
+      this.version = versionKey(compare);
       this.model = analyse(world, changes);
       this.builder = new FlowBuilder(this.model);
       this.explorer = new Explorer(this.model, this.builder);
       this.flow = null;
       this.parts = this.model.files.map((file) => Ticks.parts(file, this.model.changed));
-      this.notes.follow((path, side) => this.textOf(path, side));
+      this.notes.follow((path, side) => this.textOf(path, side), this.version);
       this.send({ type: 'list', version: turn, list: this.list(), problem });
       this.review();
       this.isReady();
@@ -78,7 +84,7 @@ class Session {
     for (const [key, by] of this.model.users) for (const { feature, depth } of by) inFeature.set(feature, [...(inFeature.get(feature) ?? []), { key, depth }]);
     for (const feature of listed) groups.set(feature.group, [...(groups.get(feature.group) ?? []), { id: feature.id, title: feature.title, changes: (inFeature.get(feature) ?? []).sort((a, b) => a.depth - b.depth).map(({ key }) => method(key)), route: feature.route ? `${feature.route.verb} ${feature.route.uri}` : feature.subtitle }]);
     return {
-      from: this.from, hasGit: this.hasGit, tests,
+      compare: { kind: this.compare.kind, label: this.versions.label, detail: this.versions.detail }, hasGit: this.hasGit, tests,
       files: files.map((file, id) => ({ id, path: file.path, state: file.state, broken: Boolean(file.broken), ...(file.binary ? {} : count(this.rows(file))) })),
       groups: [...groups].map(([name, features]) => ({ name, features })).sort((a, b) => a.name.localeCompare(b.name)),
       shared: shared.map(({ key, features }) => ({ ...method(key), features: features.map(({ id, title, group }) => ({ id, title, group })) })),
@@ -100,7 +106,7 @@ class Session {
     this.send({
       type: 'review', version: this.turn, methods: [...methods].filter((key) => changed.has(key)), open: open.map((names, id) => ({ names, of: this.parts[id].length })),
       features: [...features].filter(([, done]) => done).map(([id]) => id),
-      notes: this.notes.all.map((note) => ({ ...note, file: files.findIndex((file) => (note.side === 'old' ? file.oldPath : file.path) === note.path) })),
+      notes: this.notes.all.map((note) => ({ ...note, file: (note.at ?? null) !== this.version ? -1 : files.findIndex((file) => (note.side === 'old' ? file.oldPath : file.path) === note.path) })),
     });
     this.onNotes(this.notes.all);
   }
@@ -124,8 +130,8 @@ class Session {
     if (typeof seen === 'string' && lines[line - 1]?.trim() !== seen.trim()) line = nearest(lines, seen, line) || line;
     const text = typeof seen === 'string' ? seen : lines[line - 1];
     if (text === undefined || !Number.isInteger(line) || line < 1) return;
-    this.notes.add({ path: place, side, line, text, body });
-    this.notes.follow((one, which) => this.textOf(one, which));
+    this.notes.add({ path: place, side, line, text, body, at: this.version });
+    this.notes.follow((one, which) => this.textOf(one, which), this.version);
     this.review();
   }
 
@@ -154,9 +160,9 @@ class Session {
     } else if (message.type === 'method' && this.model.changed.has(message.id)) {
       this.send({ type: 'card', id: message.id, card: this.builder.card(message.id) });
     } else if (message.type === 'file' && message.version === this.turn && this.model.files[message.id]) {
-      const file = this.model.files[message.id], noted = this.notes.all.filter((note) => note.path === (note.side === 'old' ? file.oldPath : file.path));
+      const file = this.model.files[message.id], noted = this.notes.all.filter((note) => (note.at ?? null) === this.version && note.path === (note.side === 'old' ? file.oldPath : file.path));
       const keep = (row) => noted.some((note) => note.line === (note.side === 'old' ? row.old : row.line));
-      this.send({ type: 'file', id: message.id, file: { refusal: refusal(file, this.from), path: file.path, oldPath: file.oldPath, state: file.state, binary: file.binary, ...count(this.rows(file)), rows: file.binary ? [] : shorten(this.rows(file), keep) } });
+      this.send({ type: 'file', id: message.id, file: { refusal: refusal(file, this.compare.kind), path: file.path, oldPath: file.oldPath, state: file.state, binary: file.binary, ...count(this.rows(file)), rows: file.binary ? [] : shorten(this.rows(file), keep) } });
     } else if (message.type === 'tick') this.tick(message);
     else if (message.type === 'note') this.addNote({ ...message, path: undefined });
     else if (message.type === 'changeNote') this.changeNote(message.id, message.body);
@@ -167,7 +173,7 @@ class Session {
   /** The place in the project that an id stands for: { path, line, change }. */
   place({ card, link, at, file, version, note }) {
     const noted = note !== undefined ? this.notes.all.find((one) => one.id === note) : null;
-    if (noted) return { path: noted.path, line: noted.line, old: noted.side === 'old', change: this.model?.files.find((one) => (noted.side === 'old' ? one.oldPath : one.path) === noted.path) };
+    if (noted) return { at: noted.at ?? null, path: noted.path, line: noted.line, old: noted.side === 'old', change: this.model?.files.find((one) => (noted.side === 'old' ? one.oldPath : one.path) === noted.path) };
     const found = card !== undefined ? this.flow?.cards[card] ?? (this.model?.changed.has(card) ? this.builder.card(card) : null) : null;
     const line = link !== undefined ? this.flow?.links[link]?.at[at] : null;
     if (found?.folder) return null;

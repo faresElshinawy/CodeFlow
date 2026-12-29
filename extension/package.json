@@ -2,7 +2,7 @@
   "name": "code-flow",
   "displayName": "Code Flow",
   "description": "Draws a PHP or Laravel project as a diagram: your Git changes, or any folder, file or method, and how they work together.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "faresElshinawy",
   "license": "MIT",
   "repository": {
@@ -85,7 +85,7 @@
       {
         "view": "codeFlow.list",
         "when": "codeFlow.state == empty",
-        "contents": "Nothing is uncommitted.\n[Show the last commit](command:codeFlow.compareLast)\n[Draw a folder or file](command:codeFlow.choose)"
+        "contents": "There are no changes here.\n[Show the last commit](command:codeFlow.compareLast)\n[Pick a commit](command:codeFlow.compareCommit)\n[Compare a branch](command:codeFlow.compareBranch)\n[Draw a folder or file](command:codeFlow.choose)"
       },
       {
         "view": "codeFlow.list",
@@ -130,6 +130,17 @@
       {
         "command": "codeFlow.compareLast",
         "title": "Compare: last commit and uncommitted",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.compareCommit",
+        "title": "Compare: a commit...",
+        "category": "Code Flow",
+        "icon": "$(git-commit)"
+      },
+      {
+        "command": "codeFlow.compareBranch",
+        "title": "Compare: a branch...",
         "category": "Code Flow"
       },
       {
@@ -234,6 +245,16 @@
           "command": "codeFlow.compareLast",
           "when": "view == codeFlow.list",
           "group": "1_compare@2"
+        },
+        {
+          "command": "codeFlow.compareCommit",
+          "when": "view == codeFlow.list",
+          "group": "1_compare@3"
+        },
+        {
+          "command": "codeFlow.compareBranch",
+          "when": "view == codeFlow.list",
+          "group": "1_compare@4"
         },
         {
           "command": "codeFlow.deleteAll",

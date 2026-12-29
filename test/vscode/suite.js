@@ -180,6 +180,57 @@ exports.run = async () => {
     await until('the folder', () => current()?.session.flow?.id === 'folder app/Models');
   });
 
+  const { execFileSync } = require('child_process');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const accept = async () => { // presses Enter in the search box that is open
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+  };
+  await step('a commit is picked from the list and shown', async () => {
+    git('add', '-A'); git('commit', '-qm', 'Everything so far');
+    fs.appendFileSync(full, '// newer than the commit\n');
+    const chosen = current().compare('commit'); await accept(); await chosen;
+    await until('the commit', () => session.versions?.to === git('rev-parse', 'HEAD'));
+    assert.match(sideBar.sections.list.view.description, /^Commit [0-9a-f]+: Everything so far$/);
+  });
+  await step('a file of a commit opens as it was then', async () => {
+    await receive({ type: 'open', file: file(SERVICE), version: session.turn });
+    const { document } = vscode.window.activeTextEditor;
+    assert.equal(document.uri.scheme, 'code-flow-commit');
+    assert.equal(document.languageId, 'php');
+    assert.ok(document.getText().includes('class OrderService') && !document.getText().includes('newer than the commit'));
+    await receive({ type: 'compare', file: file(SERVICE), version: session.turn });
+    const input = await until('the diff', () => { const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input; return tab instanceof vscode.TabInputTextDiff && tab; });
+    assert.deepEqual([input.original.scheme, input.modified.scheme], ['code-flow-before', 'code-flow-commit']);
+  });
+  await step('a file that is still the same opens from disk', async () => {
+    await receive({ type: 'open', file: file('docs/orders.yaml'), version: session.turn });
+    assert.equal(vscode.window.activeTextEditor.document.uri.scheme, 'file');
+  });
+  await step('a note on a commit shows on its file, and opens it later', async () => {
+    await receive({ type: 'note', file: file(SERVICE), version: session.turn, side: 'new', line: 4, body: 'then' });
+    const note = session.notes.all.at(-1);
+    assert.equal(current().editorNotes.threads.get(note.id)?.uri.scheme, 'code-flow-commit');
+    await receive({ type: 'from', id: 'now' });
+    await until('now', () => session.model && !session.versions.to);
+    assert.ok(!current().editorNotes.threads.has(note.id));
+    await receive({ type: 'open', note: note.id });
+    const editor = vscode.window.activeTextEditor;
+    assert.equal(editor.document.uri.scheme, 'code-flow-commit'); assert.equal(editor.selection.start.line, 3);
+    session.changeNote(note.id);
+  });
+  await step('a branch is picked in two steps', async () => {
+    git('branch', 'develop', 'HEAD^');
+    const chosen = current().compare('branch'); await accept(); await accept(); await chosen;
+    await until('the branch', () => / since develop$/.test(session.versions?.label ?? ''));
+    assert.ok(session.model.files.length);
+  });
+  await step('closing the search box changes nothing', async () => {
+    const { turn } = session, chosen = current().compare('commit');
+    await new Promise((resolve) => setTimeout(resolve, 700)); await vscode.commands.executeCommand('workbench.action.closeQuickOpen'); await chosen;
+    assert.equal(session.turn, turn);
+    await receive({ type: 'from', id: 'now' }); await until('now', () => !session.versions.to);
+  });
   if (process.env.CODE_FLOW_HOLD) { // for pictures: stay open until the file is there
     const { after } = require('../shop');
     for (const [name, text] of Object.entries(after)) { const one = path.join(root, name); if (text === null) fs.rmSync(one, { force: true }); else fs.writeFileSync(one, text); }

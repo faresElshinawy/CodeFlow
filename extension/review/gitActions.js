@@ -5,8 +5,8 @@ const path = require('path');
 const lines = (count) => `${count} changed ${count === 1 ? 'line' : 'lines'}`;
 
 /** Why a file cannot be staged or discarded, or null. */
-function refusal(file, from) {
-  if (from !== 'HEAD') return 'Choose "Uncommitted changes" at the top first.';
+function refusal(file, kind) {
+  if (kind !== 'now') return 'Choose "Uncommitted changes" at the top first.';
   if (!file.unstaged) return 'Everything in this file is staged. Unstage it first.';
   return null;
 }
@@ -26,8 +26,8 @@ async function losing(repository, file) {
  * @param confirm    (title, text, button) -> true if the user agrees
  * @param isUnsaved  (full path) -> does an editor hold text that is not saved?
  */
-async function discard({ git, repository, file, from, confirm, isUnsaved }) {
-  const no = refusal(file, from);
+async function discard({ git, repository, file, kind, confirm, isUnsaved }) {
+  const no = refusal(file, kind);
   if (no) return no;
   const full = path.join(repository.root, file.path);
   if (isUnsaved(full)) return `${path.basename(full)} has text that is not saved. Save or close it first.`;
@@ -39,8 +39,8 @@ async function discard({ git, repository, file, from, confirm, isUnsaved }) {
   return null;
 }
 
-async function stage({ git, repository, file, from }) {
-  const no = refusal(file, from);
+async function stage({ git, repository, file, kind }) {
+  const no = refusal(file, kind);
   if (no) return no;
   await git.add([path.join(repository.root, file.path)]);
   return null;

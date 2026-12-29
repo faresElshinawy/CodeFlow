@@ -15,12 +15,13 @@ class Index {
   /**
    * @param files paths of all PHP files
    * @param old   [{ path, text }] earlier versions of changed files
+   * @param texts Map(path -> text) of files that are not to be read from disk, for a commit
    * @returns { now: Map(path -> { facts, text, broken }), old: Map(path -> ...) }
    */
-  async load(root, files, old, signal) {
+  async load(root, files, old, signal, texts = new Map()) {
     const own = (file) => isRead(file, this.exclude);
     const now = [], wanted = files.filter(own);
-    for (let at = 0; at < wanted.length; at += 500) now.push(...await Promise.all(wanted.slice(at, at + 500).map((file) => this.fromDisk(root, file)))); // not thousands of open files at once
+    for (let at = 0; at < wanted.length; at += 500) now.push(...await Promise.all(wanted.slice(at, at + 500).map((file) => (texts.has(file) ? this.fromText(file, texts.get(file)) : this.fromDisk(root, file))))); // not thousands of open files at once
     const before = old.filter(({ path: file, text }) => own(file) && text != null).map(({ path: file, text }) => ({ path: file, text, key: hash(text) }));
     const all = [...now.filter(Boolean), ...before];
 
@@ -32,12 +33,12 @@ class Index {
       if (!file) continue;
       const facts = this.facts.get(file.key);
       if (facts.error) { // half-typed code: keep the last version that could be read
-        const good = this.good.get(file.path);
+        const good = texts.has(file.path) ? null : this.good.get(file.path);
         if (good) used.add(good.key);
         result.now.set(file.path, { ...(good ?? { text: file.text, facts: null }), broken: facts.error });
       } else {
         const entry = { key: file.key, text: file.text, facts };
-        this.good.set(file.path, entry);
+        if (!texts.has(file.path)) this.good.set(file.path, entry);
         result.now.set(file.path, entry);
       }
     }
@@ -45,6 +46,8 @@ class Index {
     for (const key of this.facts.keys()) if (!used.has(key)) this.facts.delete(key);
     return result;
   }
+
+  fromText(file, text) { return text == null || text.length > TOO_BIG ? null : { path: file, text, key: hash(text) }; }
 
   async fromDisk(root, file) {
     const full = path.join(root, file), stat = await fs.stat(full).catch(() => null);

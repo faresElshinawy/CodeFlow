@@ -1,5 +1,5 @@
 const vscode = require('vscode'), path = require('path');
-const { openProject, choose, OLD } = require('./project');
+const { openProject, choose, textOf, OLD, THEN } = require('./project');
 const { SideBar } = require('./sideBar');
 
 function activate(context) {
@@ -56,6 +56,8 @@ function activate(context) {
     refresh: async () => (await need())?.session.refresh(0),
     compareNow: async () => (await need())?.receive({ type: 'from', id: 'now' }),
     compareLast: async () => (await need())?.receive({ type: 'from', id: 'last' }),
+    compareCommit: async () => (await need())?.compare('commit'),
+    compareBranch: async () => (await need())?.compare('branch'),
     deleteAll,
     // The right-click menu of a card, a row or an item of the lists.
     menuOpen: act((found, target) => found.receive({ ...target, type: 'open' })),
@@ -74,10 +76,8 @@ function activate(context) {
     sideBar, sideBar.onDidChangeVisibility(look), { dispose: close },
     vscode.workspace.onDidChangeWorkspaceFolders(() => { if (current && !vscode.workspace.workspaceFolders?.some((one) => one.uri.fsPath === current.root)) close(); look(); }),
     ...Object.entries(commands).map(([name, work]) => vscode.commands.registerCommand(`codeFlow.${name}`, work)),
-    // The left side of a diff: the file as it was, straight from what was read.
-    vscode.workspace.registerTextDocumentContentProvider(OLD, {
-      provideTextDocumentContent: (uri) => current?.session.model?.files.find((file) => `/${file.oldPath}` === uri.path)?.oldText ?? '',
-    }),
+    // Files as they were: before a change, or in a commit.
+    ...[OLD, THEN].map((scheme) => vscode.workspace.registerTextDocumentContentProvider(scheme, { provideTextDocumentContent: textOf })),
   );
   look();
   return { current: () => current, sideBar }; // for the tests
