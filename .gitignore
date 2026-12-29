@@ -1,0 +1,5 @@
+node_modules/
+*.vsix
+
+# Your own project's example for the design page. It holds real code, so it stays on your machine.
+design/private-flow.js

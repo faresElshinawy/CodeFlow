@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Flow design page</title>
+<link rel="stylesheet" href="mockup.css">
+</head>
+<body>
+<header>
+  <h1>Code Flow</h1>
+  <label class="field"><span class="hidden">Example</span><select id="example"></select></label>
+  <div class="styles" id="styles" role="group" aria-label="Diagram style"></div>
+  <span class="grow"></span>
+  <button id="copyNotes" hidden></button>
+  <div class="progress" id="progress"><span class="track"><span class="done"></span></span><span class="text"></span></div>
+  <button id="theme">Light theme</button>
+</header>
+<main>
+  <nav id="list" aria-label="What to look at"></nav>
+  <section>
+    <div class="title"><h2 id="title"></h2><p id="route"></p></div>
+    <div id="stage"><div id="world"></div></div>
+    <footer>
+      <span class="key new">New</span><span class="key changed">Changed</span><span class="key deleted">Deleted</span><span>No dot: not changed</span>
+      <span class="grow"></span>
+      <span class="hint">Click a card or a line. Drag to move, scroll to zoom.</span>
+      <span class="zoom"><button id="out" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="in" aria-label="Zoom in">+</button></span>
+    </footer>
+  </section>
+</main>
+<dialog id="popup"></dialog>
+<div id="toast" role="status"></div>
+<script src="sample-flow.js"></script>
+<!-- Optional and ignored by Git: an example from your own project. A missing file is fine. -->
+<script src="private-flow.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>
