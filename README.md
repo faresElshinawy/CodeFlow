@@ -37,6 +37,15 @@ To update: `git pull`, `python pack.py`, then the last command with `--force`, a
 
 ![The window with one change](docs/change.png)
 
+### Move around without opening the code
+
+- **‹ Previous** and **Next ›** above the diagram go from change to change. The diagram moves to the changed card and marks it. N and P do the same, and Enter then opens the code.
+- **‹ Previous feature** and **Next feature ›** at the top right go through all changed features, so you do not need the side bar.
+- In "Shared code", "Other changes" and "All changed files" the same buttons and keys go from row to row.
+- "Not in this drawing" beside a name means that this drawing leaves that change out. The Cards drawing always shows it.
+
+![The current change is marked, and what it is connected to stands out](docs/move.png)
+
 ### What you see in the diagram
 
 | You see | It means |
@@ -136,7 +145,7 @@ To change any of them, click **Colors** at the top of the diagram. You can chang
 | Key | What it does |
 |---|---|
 | Shift+Alt+D | Open Code Flow |
-| N, P | Next and previous change |
+| N, P | Next and previous change. With the window open it shows the code, otherwise the diagram moves there |
 | Tab, Enter | Go to the next card or arrow, and open it |
 | Arrow keys, + and −, 0 | Move, zoom, and fit the diagram |
 | Escape | Close the window with the change |

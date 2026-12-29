@@ -189,7 +189,7 @@ window.codeFlowDraw = (() => {
       const place = (column) => `grid-column: ${column}; grid-row: ${index * 2 + 1}`, before = flow.chart[index - 1], open = step.card && { onclick: () => on.card(step.card) };
       if (index) box.append(el('div', { class: 'down', style: `grid-row: ${index * 2}` }, before.ask && el('b', {}, before.yes ? 'no' : '')));
       if (step.ask || step.loop) {
-        const shape = step.ask ? '6,1 94,1 99.500,50 94,99 6,99 0.500,50' : '1,1 99,1 99,99 1,99', head = el(open ? 'button' : 'div', { class: `ask ${step.loop ? 'loop' : ''}`, style: place(1), ...open }, svg('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, svg('polygon', { points: shape })), el('span', {}, step.ask ?? step.loop));
+        const shape = step.ask ? '6,1 94,1 99.500,50 94,99 6,99 0.500,50' : '1,1 99,1 99,99 1,99', head = el(open ? 'button' : 'div', { class: `ask ${step.loop ? 'loop' : ''}`, 'data-row': step.card, style: place(1), ...open }, svg('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, svg('polygon', { points: shape })), el('span', {}, step.ask ?? step.loop));
         const rows = (step.rows ?? []).map((one) => el('div', { class: 'branchrow', style: one.deep ? `padding-left: ${one.deep * 14}px` : null }, one.card ? rowOf(flow, one.card, on) : el('span', { class: `said ${one.bad ? 'bad' : ''}` }, one.text ?? one.leave)));
         box.append(head, el('div', { class: 'right', style: place(2) }, el('b', {}, step.loop ? 'each' : 'yes')),
           el('div', { class: 'branch', style: place(3) }, rows.length > 0 && el('div', { class: 'folded' }, ...rows, step.more > 0 && el('span', { class: 'said' }, `and ${step.more} more`)), step.yes ? el('div', { class: `leave ${step.bad ? 'bad' : ''}` }, step.yes) : step.ask && el('span', { class: 'said' }, 'then it goes on below')));
@@ -197,7 +197,7 @@ window.codeFlowDraw = (() => {
         const card = flow.cards[step.card], found = change(card);
         box.append(el('button', { class: `step ${found ? `is-${found.state}` : ''}`, 'data-row': step.card, 'data-vscode-context': on.context?.(card, step.card), ...open, style: `${tone(card.type)}; ${place(1)}` },
           el('span', { class: 'kind' }, card.label ?? TYPES[card.type][0]), el('span', { class: 'name' }, card.name), el('span', { class: 'method' }, card.method), found && el('span', { class: 'state' }, stateDot(found.state), found.state, ...numbers(found.added, found.removed))));
-      } else box.append(el(open ? 'button' : 'div', { class: `step edge ${step.bad ? 'bad' : ''} ${step.note ? 'note' : ''}`, ...open, style: place(1) }, step.start ?? step.end ?? step.note));
+      } else box.append(el(open ? 'button' : 'div', { class: `step edge ${step.bad ? 'bad' : ''} ${step.note ? 'note' : ''}`, 'data-row': step.card, ...open, style: place(1) }, step.start ?? step.end ?? step.note));
     });
     world.append(box);
     Object.assign(world.style, { width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px` });
@@ -229,7 +229,8 @@ window.codeFlowDraw = (() => {
   };
 
   // ---------- moving and zooming ----------
-  const viewport = (stage, world) => {
+  /** @param resized is called after everything was fitted into a new size */
+  const viewport = (stage, world, resized) => {
     const eye = { x: 0, y: 0, scale: 1 };
     let tall = false; // too high to be read as a whole: then the wheel moves it up and down
     const look = () => { world.style.transform = `translate(${eye.x}px, ${eye.y}px) scale(${eye.scale})`; };
@@ -246,6 +247,15 @@ window.codeFlowDraw = (() => {
     const zoom = (factor, x = stage.clientWidth / 2, y = stage.clientHeight / 2) => {
       const next = Math.min(2.5, Math.max(0.25, eye.scale * factor)), ratio = next / eye.scale;
       Object.assign(eye, { x: x - (x - eye.x) * ratio, y: y - (y - eye.y) * ratio, scale: next });
+      look();
+    };
+    /** Brings a node into sight, large enough to read. What can be seen well already does not move. */
+    const show = (node) => {
+      const at = () => { const box = node.getBoundingClientRect(), frame = stage.getBoundingClientRect(); return { x: box.left - frame.left, y: box.top - frame.top, w: box.width, h: box.height }; };
+      let box = at();
+      if (eye.scale < 0.6) { zoom(0.85 / eye.scale, box.x + box.w / 2, box.y + box.h / 2); box = at(); }
+      const into = (from, size, room) => (from >= 24 && from + size <= room - 24 ? 0 : Math.max(24, (room - size) / 2) - from);
+      eye.x += into(box.x, box.w, stage.clientWidth); eye.y += into(box.y, box.h, stage.clientHeight);
       look();
     };
     stage.addEventListener('wheel', (event) => { event.preventDefault(); if (tall && !event.ctrlKey) { eye.y -= event.deltaY; eye.x -= event.deltaX; look(); return; } const box = stage.getBoundingClientRect(); zoom(Math.exp(-event.deltaY * 0.0012), event.clientX - box.left, event.clientY - box.top); }, { passive: false });
@@ -274,8 +284,8 @@ window.codeFlowDraw = (() => {
       const box = event.target.getBoundingClientRect(), frame = stage.getBoundingClientRect(), into = (from, to, low, high) => (from < low + 12 ? low + 12 - from : to > high - 12 ? Math.max(high - 12 - to, low + 12 - from) : 0);
       eye.x += into(box.left, box.right, frame.left, frame.right); eye.y += into(box.top, box.bottom, frame.top, frame.bottom); look();
     });
-    new ResizeObserver(fit).observe(stage);
-    return { fit, look, zoom };
+    new ResizeObserver(() => { fit(); resized?.(); }).observe(stage);
+    return { fit, look, zoom, show };
   };
 
   /** Colours for PHP code, line by line. Other files stay plain. Gives a list of texts and coloured pieces. */
