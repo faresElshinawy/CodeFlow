@@ -4,6 +4,7 @@
 const vscode = require('vscode'), path = require('path'), { randomBytes, createHash } = require('crypto');
 const { Repository } = require('./changes');
 const { Session } = require('./session');
+const { isRead } = require('./code/files');
 const { EditorNotes } = require('./review/editorNotes');
 const { stage, discard } = require('./review/gitActions');
 
@@ -43,6 +44,8 @@ async function openProject(context, folder, sideBar) {
 
   /** Always the same column beside the diagram, so that opening files does not split the window again and again. */
   const beside = () => (!project.panel ? vscode.ViewColumn.Active : project.panel.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One);
+  const excluded = () => { const own = vscode.workspace.getConfiguration('codeFlow', folder.uri).get('exclude'); return Array.isArray(own) ? own.filter((one) => typeof one === 'string' && one.trim()) : []; };
+  session.index.exclude = excluded();
   const uri = (file) => vscode.Uri.joinPath(folder.uri, file);
   const before = (change) => vscode.Uri.from({ scheme: OLD, path: `/${change.oldPath}`, query: createHash('sha1').update(change.oldText ?? '').digest('hex') });
   const at = (line) => ({ selection: new vscode.Range(line - 1, 0, line - 1, 0), viewColumn: beside(), preview: true });
@@ -139,7 +142,7 @@ async function openProject(context, folder, sideBar) {
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, '**/*'));
   const seen = (file) => {
     const inside = path.relative(root, file.fsPath).split(path.sep).join('/');
-    if ((inside.endsWith('.php') && !/^(vendor|node_modules|storage|bootstrap\/cache)\//.test(inside)) || session.model?.files.some((one) => one.path === inside)) refresh();
+    if (isRead(inside, session.index.exclude) || session.model?.files.some((one) => one.path === inside)) refresh();
   };
   watched.push(watcher, watcher.onDidChange(seen), watcher.onDidCreate(seen), watcher.onDidDelete(seen));
   const follow = (repository) => { if (repository && !path.relative(repository.rootUri.fsPath, root).startsWith('..')) watched.push(repository.state.onDidChange(refresh)); };
@@ -147,7 +150,8 @@ async function openProject(context, folder, sideBar) {
   if (git) watched.push(git.onDidOpenRepository(follow));
   watched.push(vscode.workspace.onDidChangeConfiguration((event) => {
     if (event.affectsConfiguration('codeFlow.colors')) project.sendColors();
-    if (!event.affectsConfiguration('codeFlow.phpPath')) return;
+    if (!event.affectsConfiguration('codeFlow.phpPath') && !event.affectsConfiguration('codeFlow.exclude', folder.uri)) return;
+    session.index.exclude = excluded();
     session.index.php = vscode.workspace.getConfiguration('codeFlow').get('phpPath') || 'php';
     refresh();
   }));

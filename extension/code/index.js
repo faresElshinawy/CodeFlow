@@ -1,20 +1,16 @@
 // Keeps the facts of every PHP file in memory, by content. Only content that was not seen before goes to reader.php.
 
+const { cpus } = require('os');
 const fs = require('fs/promises'), path = require('path'), { createHash } = require('crypto');
 const { run } = require('../run');
-const { isTest } = require('../changes');
+const { isRead } = require('./files');
 
 const hash = (text) => createHash('sha1').update(text).digest('base64');
 
-class Index {
-  constructor(php = 'php') { this.php = php; this.facts = new Map(); this.seen = new Map(); this.good = new Map(); }
+const TOO_BIG = 512 * 1024; // no code is that long: it is data, such as a list of all zip codes
 
-  /** The folders with the project's own classes, from composer.json, plus the routes. */
-  async folders(root) {
-    const composer = await fs.readFile(path.join(root, 'composer.json'), 'utf8').then(JSON.parse).catch(() => ({}));
-    const own = Object.values(composer.autoload?.['psr-4'] ?? { App: 'app/' }).flat().map((folder) => folder.replace(/^\.?\//, '').replace(/\/?$/, '/'));
-    return [...own.filter((folder) => folder !== '/'), 'routes/', 'bootstrap/app.php'];
-  }
+class Index {
+  constructor(php = 'php') { this.php = php; this.exclude = []; this.facts = new Map(); this.seen = new Map(); this.good = new Map(); }
 
   /**
    * @param files paths of all PHP files
@@ -22,9 +18,9 @@ class Index {
    * @returns { now: Map(path -> { facts, text, broken }), old: Map(path -> ...) }
    */
   async load(root, files, old, signal) {
-    const folders = await this.folders(root);
-    const own = (file) => file.endsWith('.php') && !file.endsWith('.blade.php') && !isTest(file) && folders.some((folder) => file.startsWith(folder));
-    const now = await Promise.all(files.filter(own).map((file) => this.fromDisk(root, file)));
+    const own = (file) => isRead(file, this.exclude);
+    const now = [], wanted = files.filter(own);
+    for (let at = 0; at < wanted.length; at += 500) now.push(...await Promise.all(wanted.slice(at, at + 500).map((file) => this.fromDisk(root, file)))); // not thousands of open files at once
     const before = old.filter(({ path: file, text }) => own(file) && text != null).map(({ path: file, text }) => ({ path: file, text, key: hash(text) }));
     const all = [...now.filter(Boolean), ...before];
 
@@ -52,7 +48,7 @@ class Index {
 
   async fromDisk(root, file) {
     const full = path.join(root, file), stat = await fs.stat(full).catch(() => null);
-    if (!stat?.isFile()) { this.seen.delete(file); return null; }
+    if (!stat?.isFile() || stat.size > TOO_BIG) { this.seen.delete(file); return null; }
     const known = this.seen.get(file);
     if (known && known.time === stat.mtimeMs && known.size === stat.size) return known;
     const text = await fs.readFile(full, 'utf8').catch(() => null);
@@ -62,9 +58,9 @@ class Index {
     return entry;
   }
 
-  /** Large batches are shared by a few PHP processes. */
+  /** Large batches are shared by several PHP processes. */
   async read(texts, signal) {
-    const entries = [...texts], share = entries.length > 200 ? 4 : 1;
+    const entries = [...texts].sort((a, b) => b[1].length - a[1].length), share = Math.max(1, Math.min(10, cpus().length - 2, Math.ceil(entries.length / 150)));
     await Promise.all(Array.from({ length: entries.length ? share : 0 }, async (_, part) => {
       const lines = entries.filter((_, index) => index % share === part).map(([key, code]) => JSON.stringify({ key, code }) + '\n');
       // -n: no php.ini, so no debugger and no file that is loaded before the script

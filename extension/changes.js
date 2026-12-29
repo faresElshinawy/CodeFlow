@@ -2,9 +2,9 @@
 
 const fs = require('fs/promises'), path = require('path'), { createHash } = require('crypto');
 const { run } = require('./run');
+const { isTest } = require('./code/files');
 
 const MAX_SIZE = 2 * 1024 * 1024;
-const isTest = (file) => /(^|\/)tests?\//i.test(file) || /Test\.php$/.test(file);
 const asText = (buffer) => (buffer.length > MAX_SIZE || buffer.includes(0) ? null : buffer.toString('utf8'));
 const idOf = (buffer) => buffer && createHash('sha1').update(buffer).digest('hex');
 const list = (buffer) => buffer.toString().split('\0').filter(Boolean);
@@ -69,7 +69,23 @@ class Repository {
     });
   }
 
-  async phpFiles(signal) { return [...new Set(list(await this.git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.php'], { signal })))]; }
+  /** Is the folder in a Git repository? Without one, code can be drawn but there are no changes. */
+  hasGit(signal) { return this.git(['rev-parse', '--is-inside-work-tree'], { signal }).then((answer) => answer.toString().trim() === 'true', () => false); }
+
+  async phpFiles(signal, hasGit = true) {
+    if (hasGit) return [...new Set(list(await this.git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.php', '*.inc'], { signal })))];
+    const found = [], walk = async (folder) => {
+      signal?.throwIfAborted();
+      const inside = await fs.readdir(path.join(this.root, folder), { withFileTypes: true }).catch(() => []);
+      await Promise.all(inside.map((one) => {
+        const name = folder ? `${folder}/${one.name}` : one.name;
+        if (one.isDirectory()) return /^(vendor|node_modules|\..*)$/.test(one.name) ? null : walk(name);
+        if (one.isFile() && /\.(php|inc)$/.test(one.name)) found.push(name);
+      }));
+    };
+    await walk('');
+    return found;
+  }
 }
 
-module.exports = { Repository, isTest };
+module.exports = { Repository };

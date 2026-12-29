@@ -24,6 +24,7 @@ window.codeFlowDraw = (() => {
     model: ['Model', '--model', 'M19 20.5c0-1.4 2.7-2.5 6-2.5s6 1.1 6 2.5-2.7 2.5-6 2.5-6-1.1-6-2.5v8c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-8'],
     observer: ['Observer', '--observer', 'M17 25c4.5-7 11.500-7 16 0-4.500 7-11.500 7-16 0zM23 25a2 2 0 1 0 4 0a2 2 0 1 0-4 0'],
     job: ['Job', '--job', 'M18 25a7 7 0 1 0 14 0a7 7 0 1 0-14 0M25 21v4.500l3 1.500'],
+    script: ['Script', '--plain', 'M20 18h10v14h-10zM23 22h4M23 25h4M23 28h2'],
     helper: ['Helper', '--soft', 'M18 19h14M18 25h9M18 31h12'],
     response: ['Response', '--plain', 'M23 20l-5 4.500 5 4.500M18 24.500h9a4 4 0 0 1 4 4v1.500'],
   };
@@ -37,6 +38,7 @@ window.codeFlowDraw = (() => {
     let line = card.line, old = card.oldLine ?? null;
     const next = () => (old === null ? null : old++);
     return card.code.split('\n').map((text) => {
+      if (text[0] === '…') { const gone = Number(text.slice(1)); line += gone; if (old !== null) old += gone; return { sign: '…', line: null, old: null, text: '' }; }
       const sign = text[0] === '+' || text[0] === '-' ? text[0] : ' ';
       return { sign, line: sign === '-' ? null : line++, old: sign === '+' ? null : next(), text: text.slice(1) };
     });
@@ -129,7 +131,7 @@ window.codeFlowDraw = (() => {
   const MOST_CHANGES = 4;
   const drawCards = (world, flow, on) => {
     const row = (id) => {
-      const card = flow.cards[id], found = change(card), badge = found && on.badge?.(id), name = card.whole ? card.name : `${card.name}.${card.method}`;
+      const card = flow.cards[id], found = change(card), badge = found && on.badge?.(id), name = card.whole || card.type === 'script' ? card.name : `${card.name}.${card.method}`;
       return el('button', { 'data-row': id, 'data-vscode-context': on.context?.(card, id), class: found ? `is-${found.state}` : null, style: tone(card.type), 'aria-label': [name, found && `${found.state}, ${found.added} lines added, ${found.removed} removed`, badge && badge.title].filter(Boolean).join(', '), onclick: () => on.card(id) },
         el('span', { class: 'kindbar' }), found && stateDot(found.state), name, found && el('span', { class: 'end' }, ...numbers(found.added, found.removed), badge));
     };

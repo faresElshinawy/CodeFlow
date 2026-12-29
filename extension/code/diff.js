@@ -64,4 +64,14 @@ function shorten(rows, keep = () => false, around = 3) {
   return short;
 }
 
-module.exports = { diffRows, count, shorten, toLines };
+/** Closes long stretches of empty lines: in a script, functions and classes are left out. The code gets lines such as "…12". */
+function closeGaps(rows, most = 400) {
+  const lines = [];
+  let empty = [];
+  const flush = () => { if (empty.length > 3) lines.push(`…${empty.length}`); else lines.push(...empty); empty = []; };
+  for (const row of rows) { if (row.sign === ' ' && !row.text.trim()) { empty.push(' '); continue; } flush(); lines.push(row.sign + row.text); if (lines.length >= most) return [...lines, `…${rows.length}`]; }
+  flush();
+  return lines;
+}
+
+module.exports = { closeGaps, diffRows, count, shorten, toLines };

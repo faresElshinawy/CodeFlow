@@ -2,6 +2,7 @@
 // kept as a hash of that part before and after, so it stops counting as soon as the code changes.
 
 const { createHash } = require('crypto');
+const { callName } = require('../code/linker');
 
 const KEY = 'ticks', MOST = 5000; // old ticks fall out at the end
 const REST = 'outside the methods';
@@ -12,7 +13,7 @@ class Ticks {
   /** The parts of a changed file: [{ key, name, hash }]. */
   static parts(file, changed) {
     const hash = (key, ...texts) => createHash('sha1').update(JSON.stringify([file.path, key, ...texts])).digest('base64');
-    const parts = file.methods.map((key) => { const { name, oldText, newText } = changed.get(key); return { key, name: `${name}()`, hash: hash(key, oldText, newText) }; });
+    const parts = file.methods.map((key) => { const { name, oldText, newText } = changed.get(key); return { key, name: callName(name), hash: hash(key, oldText, newText) }; });
     if (file.rest) parts.push({ key: REST, name: REST, hash: hash(REST, file.rest.old, file.rest.now) });
     return parts;
   }
