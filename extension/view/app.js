@@ -5,7 +5,7 @@
   const vscode = acquireVsCodeApi();
   const view = { review: { methods: new Set(), open: [], features: new Set(), notes: [] }, writing: null, version: 0, list: null, pick: null, flow: null, open: new Set(), popup: null, ...vscode.getState() };
   view.open = new Set(); view.past = [];
-  Object.assign(view, { trail: [], names: new Map(), see: null }); // where one came from in the window, where names lead, and what was asked for
+  Object.assign(view, { trail: [], leads: new Map(), see: null }); // where one came from in the window, where names lead, and what was asked for
   const isPlace = (id) => /^(folder|files|file|method|changed) /.test(id ?? '');
   const ask = (message) => vscode.postMessage(message);
   const remember = () => vscode.setState({ pick: view.pick });
@@ -17,22 +17,31 @@
   const showCompare = (compare) => { $('#from').replaceChildren(...compareOptions(compare)); $('#from').value = ['now', 'last'].includes(compare.kind) ? compare.kind : 'shown'; $('#from').title = [compare.label, compare.detail].filter(Boolean).join('\n'); };
 
   $('#app').replaceWith(
-    el('header', {}, el('h1', {}, 'Code Flow'), el('button', { id: 'showList', onclick: () => ask({ type: 'showList' }) }, 'Show list'),
+    el('header', {}, el('h1', {}, 'Code Flow'), el('button', { id: 'showList', onclick: () => ask({ type: 'showList' }) }, 'Show side bar'),
       el('label', {}, el('span', { class: 'hidden' }, 'What to compare'), el('select', { id: 'from', onchange: (event) => ask({ type: 'from', id: event.target.value }) },
         ...compareOptions({ kind: 'now' }))),
       el('button', { id: 'explore', onclick: () => ask({ type: 'choose' }) }, 'Draw a folder or file…'), el('span', { class: 'grow' }), el('button', { id: 'copyNotes', hidden: true, onclick: () => ask({ type: 'copyNotes' }) }),
       el('div', { class: 'progress' }, el('span', { class: 'track' }, el('span', { class: 'done', id: 'done' })), el('span', { id: 'summary' })), el('button', { id: 'colors', onclick: () => showColors() }, 'Colors'), el('button', { id: 'refresh', onclick: () => ask({ type: 'refresh' }) }, 'Refresh')),
     el('p', { class: 'message', id: 'message', role: 'status', hidden: true }),
     el('main', {},
-      el('section', {}, el('div', { class: 'title' }, el('div', { class: 'names' }, el('div', { class: 'styles', id: 'styles', role: 'group', 'aria-label': 'Drawing', hidden: true }), el('button', { id: 'back', hidden: true, onclick: () => { const id = view.past.pop(); if (id) pick(id, { back: true }); } }, '← Back'), el('h2', { id: 'title', tabindex: -1 }), el('button', { id: 'up', hidden: true, onclick: () => pick(view.flow.up) }, 'Folder above'), el('label', { id: 'names', hidden: true }, el('input', { type: 'checkbox', id: 'byName', onchange: (event) => { view.names = event.target.checked; request(view.pick); } }), 'Also show files that only name each other'),
-        el('div', { id: 'features', role: 'group', 'aria-label': 'Changed features', hidden: true }, el('button', { id: 'previousFeature', onclick: () => toFeature(-1) }, '‹ Previous feature'), el('select', { id: 'featureList', 'aria-label': 'Go to a changed feature', onchange: (event) => pick(event.target.value, { stay: true }) }), el('span', { id: 'featureCount' }), el('button', { id: 'nextFeature', onclick: () => toFeature(1) }, 'Next feature ›'))), el('p', { id: 'route' }), el('p', { id: 'note', hidden: true }), 
+      el('section', {}, el('div', { class: 'title' },
+        // What is shown, then what changed in it. The title of a feature is a list, to go to another one.
+        el('div', { class: 'names' },
+          el('span', { id: 'features', role: 'group', 'aria-label': 'Changed features', hidden: true }, el('button', { id: 'previousFeature', class: 'arrow', 'aria-label': 'Previous feature', onclick: () => toFeature(-1) }, '‹'), el('button', { id: 'nextFeature', class: 'arrow', 'aria-label': 'Next feature', onclick: () => toFeature(1) }, '›')),
+          el('h2', { id: 'title', tabindex: -1 }), el('select', { id: 'featureList', hidden: true, 'aria-label': 'Go to a changed feature', onchange: (event) => pick(event.target.value, { stay: true }) }), el('span', { id: 'featureCount' }),
+          el('button', { id: 'back', class: 'quiet', hidden: true, onclick: () => { const id = view.past.pop(); if (id) pick(id, { back: true }); } }, '← Back'), el('button', { id: 'up', class: 'quiet', hidden: true, onclick: () => pick(view.flow.up) }, 'Folder above'),
+          el('label', { id: 'names', hidden: true }, el('input', { type: 'checkbox', id: 'byName', onchange: (event) => { view.names = event.target.checked; request(view.pick); } }), 'Also show files that only name each other'),
+          el('div', { class: 'styles', id: 'styles', role: 'group', 'aria-label': 'Drawing', hidden: true })),
+        el('p', { id: 'route' }), el('p', { id: 'note', hidden: true }),
         el('div', { id: 'changes', hidden: true, role: 'group', 'aria-label': 'What changed here' },
-          el('button', { id: 'previousChange', onclick: () => step(-1) }, '‹ Previous'), el('b', { id: 'count' }), el('button', { id: 'nextChange', onclick: () => step(1) }, 'Next ›'),
-          el('button', { id: 'start', class: 'main', onclick: () => { const all = stops(); goTo(all.includes(view.at) ? view.at : all[0], { open: true }); } }), el('button', { id: 'allChanges', onclick: () => { view.allChanges = !view.allChanges; changesBar(); } }), el('span', { id: 'where' })),
+          el('button', { id: 'start', class: 'main', onclick: () => { const all = stops(); goTo(all.includes(view.at) ? view.at : all[0], { open: true }); } }),
+          el('button', { id: 'previousChange', class: 'arrow', 'aria-label': 'Previous change', onclick: () => step(-1) }, '‹'), el('button', { id: 'nextChange', class: 'arrow', 'aria-label': 'Next change', onclick: () => step(1) }, '›'), el('b', { id: 'count' }),
+          el('button', { id: 'allChanges', onclick: () => { view.allChanges = !view.allChanges; changesBar(); } }), el('span', { id: 'where' }), el('span', { id: 'reviewedHere' })),
         el('div', { id: 'jumps', hidden: true })),
         el('div', { id: 'stage', tabindex: 0, role: 'group', 'aria-label': 'Diagram. Tab goes through its cards and arrows. The arrow keys move it, plus and minus zoom, 0 shows everything.' }, el('div', { id: 'world' })), el('div', { id: 'page', hidden: true }),
-        el('footer', {}, el('span', { class: 'key new' }, 'New'), el('span', { class: 'key changed' }, 'Changed'), el('span', { class: 'key deleted' }, 'Deleted'), el('span', {}, 'No dot: not changed'), el('span', { class: 'grow' }), el('span', { class: 'hint' }, 'N and P: next and previous change. Enter: its code. Tab: next card. Arrow keys: move. + and −: zoom. 0: fit.'),
+        el('footer', {}, el('span', { class: 'key new' }, 'New'), el('span', { class: 'key changed' }, 'Changed'), el('span', { class: 'key deleted' }, 'Deleted'), el('span', {}, 'No dot: not changed'), el('span', { class: 'grow' }), el('button', { id: 'keys', popovertarget: 'keyList' }, 'Keys'),
           el('span', { class: 'zoom' }, el('button', { id: 'out', 'aria-label': 'Zoom out' }, '−'), el('button', { id: 'fit' }, 'Fit'), el('button', { id: 'in', 'aria-label': 'Zoom in' }, '+'))))),
+    el('div', { id: 'keyList', popover: 'auto', role: 'group', 'aria-label': 'Keys' }, el('dl', {}, ...[['N, P', 'Next and previous change'], ['Enter', 'Show its code'], ['Tab', 'Next card, arrow or name'], ['Arrow keys', 'Move the drawing'], ['+, −', 'Zoom'], ['0', 'Show everything'], ['Escape', 'Close the window']].flatMap(([key, does]) => [el('dt', {}, key), el('dd', {}, does)]))),
     el('dialog', { id: 'popup', 'aria-labelledby': 'popupTitle' }), el('div', { id: 'say', class: 'hidden', role: 'status' }));
 
   const world = $('#world'), { fit, look, zoom, show } = viewport($('#stage'), world, () => reveal()), popup = $('#popup');
@@ -165,11 +174,17 @@
     if (!neighbour(by)) return;
     popup.close(); toFeature(by, { by, open, focus });
   };
-  /** The buttons in the window. @param id what the window shows */
-  const stepButtons = (id) => {
-    const all = stops(), at = all.indexOf(id), before = at === 0 && neighbour(-1), after = at === all.length - 1 && neighbour(1);
-    return at >= 0 && !view.trail.length && el('div', { class: 'stepper' }, el('button', { id: 'previous', disabled: at === 0 && !before, onclick: () => step(-1) }, before ? `‹ Previous feature: ${before.title}` : '‹ Previous change'), el('span', {}, `Change ${at + 1} of ${all.length}`),
-      el('button', { id: 'next', disabled: at === all.length - 1 && !after, onclick: () => step(1) }, after ? `Next feature: ${after.title} ›` : 'Next change ›'));
+  /**
+   * The bar at the bottom of the window. Its buttons always stand in the same place, whatever is shown.
+   * @param id what the window shows, review: the button to tick it
+   */
+  const foot = (id, review) => {
+    const from = view.trail.at(-1), all = from ? [] : stops(), at = all.indexOf(id), before = at === 0 && neighbour(-1), after = at === all.length - 1 && neighbour(1);
+    if (!from && at < 0 && !review) return null;
+    return el('div', { class: 'stepper' }, from && el('button', { id: 'goBack', onclick: goBack }, `← Back to ${from.title}`),
+      at >= 0 && el('button', { id: 'previous', title: before ? `Previous feature: ${before.title}` : 'Key: P', disabled: at === 0 && !before, onclick: () => step(-1) }, '‹ Previous'), at >= 0 && el('span', {}, `Change ${at + 1} of ${all.length}`),
+      el('span', { class: 'grow' }), after && el('span', { class: 'then' }, `Then: ${after.title}`), review,
+      at >= 0 && el('button', { id: 'next', class: 'main', title: 'Key: N', disabled: at === all.length - 1 && !after, onclick: () => step(1) }, after ? 'Next feature ›' : 'Next change ›'));
   };
   /** Two buttons side by side. When one is switched off, the other one takes over its focus. */
   const enable = (pairs) => {
@@ -180,14 +195,16 @@
   const changesBar = () => {
     const all = stops(), at = all.indexOf(view.at), some = all.length > 0, noun = view.pick === 'files' ? 'file' : 'change', before = at === 0 && neighbour(-1), after = at === all.length - 1 && neighbour(1);
     $('#changes').hidden = !some && (inList() || isPlace(view.pick));
-    for (const id of ['previousChange', 'nextChange', 'start', 'allChanges', 'where']) $(`#${id}`).hidden = !some || (id === 'allChanges' && inList());
-    $('#jumps').hidden = !view.allChanges || !some || inList();
+    for (const id of ['previousChange', 'nextChange', 'start', 'where', 'reviewedHere']) $(`#${id}`).hidden = !some;
+    $('#allChanges').hidden = all.length < 2 || inList();
+    $('#jumps').hidden = !view.allChanges || $('#allChanges').hidden;
     $('#count').textContent = !some ? 'Nothing changed here' : at < 0 ? `${all.length} ${noun}${all.length === 1 ? '' : 's'}` : `${noun === 'file' ? 'File' : 'Change'} ${at + 1} of ${all.length}`;
     enable([[$('#previousChange'), at !== 0 || before], [$('#nextChange'), at !== all.length - 1 || after]]);
-    $('#previousChange').title = before ? `Previous feature: ${before.title}` : 'Key: P'; $('#nextChange').title = after ? `Next feature: ${after.title}` : 'Key: N';
+    $('#previousChange').title = before ? `Previous feature: ${before.title}` : 'Previous change. Key: P'; $('#nextChange').title = after ? `Next feature: ${after.title}` : 'Next change. Key: N';
     $('#start').textContent = at < 0 ? 'Start review ›' : 'Show its code';
-    $('#allChanges').textContent = view.allChanges ? 'Hide the list' : 'List them'; $('#allChanges').setAttribute('aria-expanded', String(Boolean(view.allChanges)));
-    $('#where').textContent = [at >= 0 && nameAt(view.at) + (nodeOf(view.at) ? '' : ' (not in this drawing)'), `${all.filter(isDone).length} reviewed`].filter(Boolean).join(', ');
+    $('#allChanges').textContent = `All ${all.length} changes ${view.allChanges ? '▴' : '▾'}`; $('#allChanges').setAttribute('aria-expanded', String(Boolean(view.allChanges)));
+    $('#where').textContent = at < 0 ? '' : nameAt(view.at) + (nodeOf(view.at) ? '' : ' (not in this drawing)');
+    $('#reviewedHere').textContent = `${all.filter(isDone).length} of ${all.length} reviewed`;
     $('#jumps').replaceChildren(...($('#jumps').hidden ? [] : all).map((id) => { const card = view.flow.cards[id], found = change(card); return el('button', { class: `jump is-${found.state} ${view.at === id ? 'here' : ''}`, 'data-vscode-context': context(card, id), 'data-jump': id, onclick: () => goTo(id, { open: true }) }, stateDot(found.state), nameOf(card), ...numbers(found.added, found.removed), isDone(id) && tickMark()); }));
   };
   document.addEventListener('keydown', (event) => {
@@ -196,15 +213,19 @@
     if (by && view.list) { event.preventDefault(); step(by, true); }
   });
 
-  const head = (type, title, info, counts, review) => el('div', { class: 'top' }, type && icon(type), el('div', { class: 'grow' }, el('h3', { id: 'popupTitle' }, title), el('p', {}, info)), ...(counts ? numbers(counts.added, counts.removed) : []), review, el('button', { onclick: () => popup.close(), 'aria-label': 'Close' }, '✕'));
+  const head = (type, title, info, counts) => el('div', { class: 'top' }, type && icon(type), el('div', { class: 'grow' }, el('h3', { id: 'popupTitle' }, title), el('p', {}, info)), ...(counts ? numbers(counts.added, counts.removed) : []), el('button', { onclick: () => popup.close(), 'aria-label': 'Close' }, '✕'));
+  /** One quiet row: how much is shown on the left, where else to go on the right. */
+  const tools = (left, ...right) => el('div', { class: 'tools' }, left, el('span', { class: 'grow' }), ...right);
+  const tool = (label, onclick, more) => el('button', { class: 'quiet', onclick, ...more }, label);
   const present = (...parts) => {
     const { kind, id, file } = view.popup, shown = `${kind} ${id} ${file}`, top = view.shown === shown ? $('.code', popup)?.scrollTop ?? 0 : 0, stays = popup.open, nameOf = (node) => node.id || node.getAttribute('aria-label') || node.textContent;
     const had = stays && popup.contains(document.activeElement) ? nameOf(document.activeElement) : null;
     view.shown = shown;
-    const from = view.trail.at(-1);
-    popup.replaceChildren(...[from && el('div', { class: 'trail' }, el('button', { id: 'goBack', onclick: goBack }, `← Back to ${from.title}`)), ...parts].filter(Boolean));
-    if (!popup.open) popup.showModal();
-    if (had) ([...popup.querySelectorAll('button, textarea')].find((node) => nameOf(node) === had) ?? $('button', popup))?.focus({ preventScroll: true });
+    popup.classList.toggle('steady', kind === 'card' || kind === 'file'); // the same size for every change
+    popup.replaceChildren(...parts.filter(Boolean));
+    const usual = () => $('#review', popup) ?? $('#goBack', popup) ?? $('#next:enabled', popup) ?? $('button', popup);
+    if (!popup.open) { popup.showModal(); if (popup.classList.contains('steady')) usual()?.focus({ preventScroll: true }); }
+    if (had) ([...popup.querySelectorAll('button:enabled, textarea')].find((node) => nameOf(node) === had) ?? usual())?.focus({ preventScroll: true });
     if (stays && $('.code', popup)) $('.code', popup).scrollTop = top;
     $('#noteText')?.focus({ preventScroll: stays });
     linkNames();
@@ -215,8 +236,8 @@
   const linkNames = () => {
     const of = codeId();
     if (!of) return;
-    if (!view.names.has(of)) { view.names.set(of, null); ask({ type: 'names', of, ...(view.popup.kind === 'file' ? { file: view.popup.file, version: view.version } : { card: view.popup.id }) }); return; }
-    const found = view.names.get(of), own = (list, name) => (list && Object.hasOwn(list, name) ? list[name] : null);
+    if (!view.leads.has(of)) { view.leads.set(of, null); ask({ type: 'names', of, ...(view.popup.kind === 'file' ? { file: view.popup.file, version: view.version } : { card: view.popup.id }) }); return; }
+    const found = view.leads.get(of), own = (list, name) => (list && Object.hasOwn(list, name) ? list[name] : null);
     if (!found) return;
     for (const row of popup.querySelectorAll('.row[data-line]')) {
       const names = found[row.dataset.side === 'old' ? 'old' : 'now'], calls = own(names?.calls, row.dataset.line);
@@ -252,46 +273,43 @@
     el('button', { 'aria-pressed': String(!whole), onclick: () => whole && showCard(view.popup.id, view.popup.card) }, card.isClass ? 'This class' : 'This method'),
     el('button', { id: 'whole', 'aria-pressed': String(whole), onclick: () => ask({ type: 'file', id: card.fileId, version: view.version }) }, 'Whole file'));
 
-  const flowButton = (card) => card.flow && card.flow !== view.pick && el('button', { id: 'showFlow', onclick: () => { popup.close(); pick(card.flow); } }, 'Show its flow');
+  const flowButton = (card) => card.flow && card.flow !== view.pick && tool('Show its flow', () => { popup.close(); pick(card.flow); }, { id: 'showFlow' });
+  const openButton = (target, old) => tool(old ? 'Open old file' : 'Open file', () => { popup.close(); ask({ type: 'open', ...target }); }), diffButton = (target) => tool('Open diff', () => { popup.close(); ask({ type: 'compare', ...target }); });
   /** A whole file: its methods, each of which can be drawn. */
   const showWhole = (id, card) => present(head(card.type, card.name, card.file, card.state && card),
-    el('div', { class: 'actions' }, el('button', { class: 'main', onclick: () => { popup.close(); ask({ type: 'open', card: id }); } }, 'Open file'), flowButton(card),
-      card.fileId >= 0 && el('button', { id: 'whole', onclick: () => ask({ type: 'file', id: card.fileId, version: view.version }) }, 'Show changes')),
-    stepButtons(id),
+    tools(card.fileId >= 0 && el('button', { id: 'whole', onclick: () => ask({ type: 'file', id: card.fileId, version: view.version }) }, 'Show changes'), openButton({ card: id }), flowButton(card)),
     el('p', { class: 'info' }, card.methods.length ? 'Its methods. Click one to see its flow.' : 'This file has no methods.'),
-    el('ul', { class: 'at' }, ...card.methods.map((method) => el('li', {}, el('button', { onclick: () => { popup.close(); pick(method.id); } }, el('code', {}, method.state && stateDot(method.state), ` ${method.name}`))))));
+    el('ul', { class: 'at' }, ...card.methods.map((method) => el('li', {}, el('button', { onclick: () => { popup.close(); pick(method.id); } }, el('code', {}, method.state && stateDot(method.state), ` ${method.name}`))))),
+    foot(id, card.fileId >= 0 && reviewButton(fileDone(card.fileId), { file: card.fileId })));
 
   const showCard = (id, card) => {
     if (card.folder) return pick(card.flow);
     view.popup = { kind: 'card', id, card };
     if (card.whole) return showWhole(id, card);
     const found = change(card), target = { card: id }, what = card.isClass ? 'class' : 'method';
-    present(head(card.type, card.type === 'route' && !view.trail.length ? view.flow.route : nameOf(card), card.file, found, card.key && reviewButton(view.review.methods.has(card.key), { method: card.key })),
-      el('div', { class: 'actions' }, el('button', { class: 'main', onclick: () => { popup.close(); ask({ type: 'open', ...target }); } }, card.gone ? 'Open old file' : 'Open file'),
-        found && el('button', { onclick: () => { popup.close(); ask({ type: 'compare', ...target }); } }, 'Open diff'), flowButton(card), scope(false, card)),
-      stepButtons(inList() ? `method ${id}` : id),
+    present(head(card.type, card.type === 'route' && !view.trail.length ? view.flow.route : nameOf(card), card.file, found),
+      tools(scope(false, card), openButton(target, card.gone), found && diffButton(target), flowButton(card)),
       card.note && el('p', { class: 'info' }, card.note),
       card.missing && el('p', { class: 'info missing' }, `The route leads to ${card.missing}, and the project has no such method.`),
       card.gone && el('p', { class: 'info' }, `This ${what} was removed. This is the code as it was.`),
       card.more > 0 && el('p', { class: 'info' }, `${card.more} more unchanged steps are not shown under this card.`),
       card.unknown > 0 && el('p', { class: 'info' }, `${card.unknown} ${card.unknown === 1 ? 'call' : 'calls'} could not be followed, because the code does not say which class they go to.`),
       !found && !card.note && !card.missing && card.type !== 'route' && el('p', { class: 'info same' }, `This ${what} did not change. You see its code as it is.`),
-      codeRows(rows(card), card.key || card.isClass ? card.fileId : -1, card.file));
+      codeRows(rows(card), card.key || card.isClass ? card.fileId : -1, card.file),
+      foot(inList() ? `method ${id}` : id, card.key && reviewButton(view.review.methods.has(card.key), { method: card.key })));
   };
 
   const showFile = (id, file) => {
     const card = view.popup?.card, from = view.popup?.id;
     view.popup = { kind: 'file', id: card ? from : id, file: id, card, content: file };
-    const open = view.review.open[id] ?? { names: [], of: 0 }, gitButton = (type, label, more) => el('button', { id: `git-${type}`, disabled: Boolean(file.refusal), title: file.refusal, onclick: () => ask({ type, file: id, version: view.version }), ...more }, label);
+    const open = view.review.open[id] ?? { names: [], of: 0 }, gitButton = (type, label, more) => el('button', { id: `git-${type}`, class: 'quiet', disabled: Boolean(file.refusal), title: file.refusal, onclick: () => ask({ type, file: id, version: view.version }), ...more }, label);
     const target = { file: id, version: view.version };
-    present(head(card?.type, file.path.split('/').at(-1), file.path === file.oldPath ? file.path : `${file.oldPath} → ${file.path}`, file, reviewButton(fileDone(id), { file: id })),
-      el('div', { class: 'actions' }, el('button', { class: 'main', onclick: () => { popup.close(); ask({ type: 'open', ...target }); } }, file.state === 'deleted' ? 'Open old file' : 'Open file'),
-        file.state === 'changed' && el('button', { onclick: () => { popup.close(); ask({ type: 'compare', ...target }); } }, 'Open diff'), card && !card.whole && scope(true, card),
-        gitButton('stage', 'Stage'), gitButton('discard', 'Discard…', { class: 'danger' })),
-      stepButtons(!inList() ? from : card ? `method ${from}` : `file ${file.path}`),
+    present(head(card?.type, file.path.split('/').at(-1), file.path === file.oldPath ? file.path : `${file.oldPath} → ${file.path}`, file),
+      tools(card && !card.whole && scope(true, card), openButton(target, file.state === 'deleted'), file.state === 'changed' && diffButton(target), gitButton('stage', 'Stage'), gitButton('discard', 'Discard…', { class: 'quiet danger' })),
       file.refusal && el('p', { class: 'info' }, `Stage and Discard are off. ${file.refusal}`),
       open.of > 1 && open.names.length > 0 && el('p', { class: 'info' }, `${open.of - open.names.length} of ${open.of} parts are reviewed. Still open: ${open.names.slice(0, 8).join(', ')}${open.names.length > 8 ? ` and ${open.names.length - 8} more` : ''}.`),
-      file.binary ? el('p', { class: 'info' }, 'This file is not text, or it is too large to show.') : codeRows(file.rows, id, file.path));
+      file.binary ? el('p', { class: 'info' }, 'This file is not text, or it is too large to show.') : codeRows(file.rows, id, file.path),
+      foot(!inList() ? from : card ? `method ${from}` : `file ${file.path}`, reviewButton(fileDone(id), { file: id })));
   };
 
   const showLink = (link) => {
@@ -338,13 +356,15 @@
     $('#names').hidden = !flow?.canName; $('#byName').checked = Boolean(view.names);
     $('#note').hidden = !flow?.note; $('#note').textContent = flow?.note ?? '';
     const all = listed(), at = all.findIndex(({ id }) => id === view.pick), before = neighbour(-1), after = neighbour(1);
-    $('#features').hidden = !all.length || (at === 0 && all.length === 1);
-    for (const id of ['previousFeature', 'featureCount', 'nextFeature']) $(`#${id}`).hidden = at < 0;
+    const isOne = at >= 0 && all.length > 1; // then the list is the title, and the heading is only for screen readers
+    $('#features').hidden = $('#featureCount').hidden = !isOne;
+    $('#featureList').hidden = !all.length || (at === 0 && all.length === 1);
+    $('#title').classList.toggle('hidden', isOne); $('.title').classList.toggle('stepped', isOne);
     $('#featureCount').textContent = `${at + 1} of ${all.length}`;
-    $('#featureList').replaceChildren(...[at < 0 && el('option', { value: '', disabled: true }, 'Go to a feature…'), ...view.list.groups.map((group) => el('optgroup', { label: group.name }, ...group.features.map(({ id, title, changes }) => el('option', { value: id }, `${view.review.features.has(id) ? '✓ ' : ''}${title} (${changes.length})`))))].filter(Boolean));
+    $('#featureList').replaceChildren(...[at < 0 && el('option', { value: '', disabled: true }, 'Go to a feature…'), ...view.list.groups.map((group) => el('optgroup', { label: group.name }, ...group.features.map(({ id, title }) => el('option', { value: id }, `${view.review.features.has(id) ? '✓ ' : ''}${title}`))))].filter(Boolean));
     $('#featureList').value = at < 0 ? '' : view.pick;
     enable([[$('#previousFeature'), before], [$('#nextFeature'), after]]);
-    $('#previousFeature').title = before?.title ?? ''; $('#nextFeature').title = after?.title ?? '';
+    $('#previousFeature').title = `Previous feature${before ? `: ${before.title}` : ''}`; $('#nextFeature').title = `Next feature${after ? `: ${after.title}` : ''}`;
   };
   pages.notes = () => ['Notes', 'Your notes on changed lines. They stay on this computer.', view.review.notes.length ? el('ul', {}, ...view.review.notes.map((note) => el('li', { class: 'noted' },
     el('button', { onclick: () => ask({ type: 'open', note: note.id }) }, el('span', {}, `${note.path}:${note.line}${note.at ? ` in ${note.at.startsWith('branch ') ? note.at : `commit ${note.at.slice(0, 9)}`}` : ''}`), note.lost && el('span', { class: 'missing' }, 'the line has changed'), el('span', { class: 'where' }, note.side === 'old' ? 'before the change' : '')),
@@ -361,7 +381,7 @@
   };
   const empty = () => {
     $('#title').textContent = ''; $('#route').textContent = '';
-    mode(true); titleRow(); $('#changes').hidden = $('#jumps').hidden = $('#features').hidden = true;
+    mode(true); titleRow(); $('#changes').hidden = $('#jumps').hidden = $('#features').hidden = $('#featureList').hidden = true;
     $('#page').replaceChildren(el('div', { class: 'empty' }, el('b', {}, view.list.hasGit === false ? 'No Git here' : 'No changes'), view.list.hasGit === false ? 'This folder has no Git, so there are no changes to show. You can still draw any folder, file or method.' : view.list.compare.kind === 'now' ? 'There is nothing uncommitted. At the top you can choose your last commit, any other commit, or a whole branch.' : 'There are no changes between these two versions.', view.list.tests > 0 && ` ${view.list.tests} changed test files are not shown.`));
   };
 
@@ -379,7 +399,7 @@
     world.replaceChildren(); world.className = '';
     const style = styleNow(), on = {
       open: view.open, link: showLink, context,
-      badge: (id) => { const card = view.flow.cards[id], on = card.whole ? fileDone(card.fileId) : view.review.methods.has(card.key); return (card.key || card.fileId >= 0) && el('span', { class: `tick ${on ? 'on' : ''}`, title: on ? 'Reviewed' : 'Not reviewed yet' }, check()); }, card: (id) => { Object.assign(view, { trail: [], see: null }); if (change(view.flow.cards[id])) mark(id); showCard(id, view.flow.cards[id]); },
+      badge: (id) => { const card = view.flow.cards[id], on = card.whole ? fileDone(card.fileId) : view.review.methods.has(card.key); return (card.key || card.fileId >= 0) && el('span', { class: `tick ${on ? 'on' : ''}`, 'aria-label': on ? 'Reviewed' : 'Not reviewed yet', title: on ? 'Reviewed. Click to undo.' : 'Mark as reviewed', onclick: (event) => { event.stopPropagation(); ask({ type: 'tick', on: !on, version: view.version, ...(card.whole ? { file: card.fileId } : { method: card.key }) }); } }, check()); }, card: (id) => { Object.assign(view, { trail: [], see: null }); if (change(view.flow.cards[id])) mark(id); showCard(id, view.flow.cards[id]); },
       fold: (name) => { view.open.has(name) ? view.open.delete(name) : view.open.add(name); drawFlow(true); },
     };
     ({ cards: drawCards, flowchart: drawChart, sequence: drawSequence })[style](world, view.flow, on);
@@ -411,7 +431,7 @@
     failed: ({ text }) => note(`The changes could not be read: ${text}`),
     list: ({ version, list, problem }) => {
       const before = view.popup, seen = popup.open && before?.kind === 'card' && view.trail.length > 0;
-      Object.assign(view, { version, list }); view.names.clear();
+      Object.assign(view, { version, list }); view.leads.clear();
       showCompare(list.compare);
       if (view.wanted) { view.pick = view.wanted; view.wanted = null; }
       note(problem?.text, problem?.settings);
@@ -454,7 +474,7 @@
       if (asked !== view.pick) return; // an answer to an earlier click
       view.pick = flow.id;
       const same = view.refresh && view.flow?.id === flow.id;
-      Object.assign(view, { flow, refresh: false }); view.names.clear();
+      Object.assign(view, { flow, refresh: false }); view.leads.clear();
       drawFlow(!same);
       if (!same) say(`${flow.title}, ${Object.keys(flow.cards).filter((id) => flow.columns.flat().includes(id)).length} cards`);
       visitKey();
@@ -475,7 +495,7 @@
       showCard(id, card);
       if (see.from) $('#goBack').focus({ preventScroll: true });
     },
-    names: ({ of, now, old }) => { view.names.set(of, { now, old }); linkNames(); },
+    names: ({ of, now, old }) => { view.leads.set(of, { now, old }); linkNames(); },
     file: ({ id, file }) => showFile(id, file),
   };
   window.addEventListener('message', ({ data }) => answers[data.type]?.(data));
