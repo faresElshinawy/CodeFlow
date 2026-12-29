@@ -3,6 +3,7 @@
 const { Index } = require('./code/index');
 const { analyse } = require('./code/features');
 const { FlowBuilder } = require('./code/flow');
+const { Explorer } = require('./code/explore');
 const { diffRows, count, shorten } = require('./code/diff');
 
 const shortName = (name) => name.split('\\').at(-1);
@@ -12,12 +13,18 @@ class Session {
   constructor(repository, php, send, wait = 300) {
     Object.assign(this, { repository, send, wait, from: 'HEAD', turn: 0, model: null, flow: null });
     this.index = new Index(php);
+    this.ready = new Promise((resolve) => { this.isReady = resolve; });
   }
 
-  /** Waits for a quiet moment. Only the newest refresh may reach the screen. */
-  refresh(wait = this.wait) {
+  /**
+   * Waits for a quiet moment, but never longer than `longest`: something may be changing all the time.
+   * Only the newest refresh may reach the screen.
+   */
+  refresh(wait = this.wait, longest = 2000) {
     clearTimeout(this.timer);
-    return new Promise((resolve) => { this.timer = setTimeout(() => this.read().then(resolve), wait); });
+    this.since ??= Date.now();
+    const left = Math.max(0, Math.min(wait, this.since + longest - Date.now()));
+    return new Promise((resolve) => { this.timer = setTimeout(() => { this.since = null; this.read().then(resolve); }, left); });
   }
 
   stop() { clearTimeout(this.timer); this.running?.abort(); this.turn++; }
@@ -38,8 +45,10 @@ class Session {
       if (turn !== this.turn) return;
       this.model = analyse(world, changes);
       this.builder = new FlowBuilder(this.model);
+      this.explorer = new Explorer(this.model, this.builder);
       this.flow = null;
       this.send({ type: 'list', version: turn, list: this.list(), problem });
+      this.isReady();
     } catch (error) {
       if (turn === this.turn && !signal.aborted) this.send({ type: 'failed', text: error.message.split('\n')[0] });
     } finally {
@@ -68,7 +77,10 @@ class Session {
     if (!this.model) return;
     if (message.type === 'feature') {
       const feature = this.model.features.get(message.id);
-      if (feature) { this.flow = this.builder.build(feature); this.send({ type: 'flow', flow: this.flow }); }
+      if (feature) this.show(message.id, this.builder.build(feature));
+    } else if (message.type === 'explore') {
+      const flow = this.explorer.build(String(message.id), Boolean(message.names));
+      if (flow) this.show(message.id, flow); else this.send({ type: 'gone', id: message.id });
     } else if (message.type === 'method' && this.model.changed.has(message.id)) {
       this.send({ type: 'card', id: message.id, card: this.builder.card(message.id) });
     } else if (message.type === 'file' && message.version === this.turn && this.model.files[message.id]) {
@@ -77,10 +89,13 @@ class Session {
     }
   }
 
+  show(asked, flow) { this.flow = flow; this.send({ type: 'flow', asked, flow }); }
+
   /** The place in the project that an id stands for: { path, line, change }. */
   place({ card, link, at, file, version }) {
     const found = card !== undefined ? this.flow?.cards[card] ?? (this.model?.changed.has(card) ? this.builder.card(card) : null) : null;
     const line = link !== undefined ? this.flow?.links[link]?.at[at] : null;
+    if (found?.folder) return null;
     if (found) return { path: found.file, line: found.line, change: this.model.files[found.fileId] };
     if (line) return { path: line[0], line: line[1], change: this.model.files.find((one) => one.path === line[0]) };
     const change = version === this.turn ? this.model?.files[file] : null;

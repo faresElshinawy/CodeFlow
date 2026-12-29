@@ -42,9 +42,11 @@ window.codeFlowDraw = (() => {
   };
   /** How a card changed, or null. */
   const change = (card) => {
+    if (card.state) return card;
+    if (!card.code) return null;
     const all = rows(card), added = all.filter((row) => row.sign === '+').length, removed = all.filter((row) => row.sign === '-').length;
     if (!added && !removed) return null;
-    return { added, removed, state: card.state ?? (added === all.length ? 'new' : removed === all.length ? 'deleted' : 'changed') };
+    return { added, removed, state: added === all.length ? 'new' : removed === all.length ? 'deleted' : 'changed' };
   };
   const stateDot = (state) => el('span', { class: `dot ${state}`, title: state });
   const dot = (card) => { const found = change(card); return found && stateDot(found.state); };
@@ -57,7 +59,7 @@ window.codeFlowDraw = (() => {
     columns.forEach((ids, column) => {
       const boxes = ids.map((id) => nodes.get(id)), centre = ids.indexOf(middle[column]);
       const width = Math.max(...boxes.map((box) => box.offsetWidth)) + 1; // offsetWidth is rounded
-      const start = -$('.card', boxes[centre]).offsetHeight / 2;
+      const start = -($('.card', boxes[centre]) ?? boxes[centre]).offsetHeight / 2;
       const put = (index, y) => { spots.set(ids[index], { x, y, width }); top = Math.min(top, y); bottom = Math.max(bottom, y + boxes[index].offsetHeight); };
       put(centre, start);
       for (let index = centre - 1, y = start; index >= 0; index--) { y -= boxes[index].offsetHeight + gapY; put(index, y); }
@@ -66,16 +68,26 @@ window.codeFlowDraw = (() => {
     });
     for (const [id, spot] of spots) {
       Object.assign(nodes.get(id).style, { left: `${spot.x}px`, top: `${spot.y - top}px` });
-      $('.card', nodes.get(id)).style.width = `${spot.width}px`;
+      const card = $('.card', nodes.get(id));
+      if (card) card.style.width = `${spot.width}px`; else nodes.get(id).style.width = `${spot.width}px`;
     }
     Object.assign(world.style, { width: `${x - gapX}px`, height: `${bottom - top}px` });
   };
 
-  const wire = (from, to, { dashed, label, onclick, title, between = [] }) => {
+  const wire = (from, to, { dashed, label, onclick, title, between = [], bends = [] }) => {
     const a = { x: from.offsetLeft, y: from.offsetTop, w: $('.card', from).offsetWidth, h: $('.card', from).offsetHeight, all: from.offsetHeight };
     const b = { x: to.offsetLeft, y: to.offsetTop, w: $('.card', to).offsetWidth, h: $('.card', to).offsetHeight };
     let d, head, text;
-    if (Math.abs(a.x - b.x) < 5) {
+    if (bends.length || b.x < a.x - 5) { // through the bends that the layout left free, forwards or backwards
+      const ahead = b.x > a.x, side = ahead ? 1 : -1, points = bends.map((bend) => ({ in: ahead ? bend.offsetLeft : bend.offsetLeft + bend.offsetWidth, out: ahead ? bend.offsetLeft + bend.offsetWidth : bend.offsetLeft, y: bend.offsetTop + bend.offsetHeight / 2 }));
+      const curve = (x1, y1, x2, y2) => { const pull = side * Math.max(24, Math.abs(x2 - x1) * 0.5); return `C${x1 + pull} ${y1} ${x2 - pull} ${y2} ${x2} ${y2}`; };
+      let x = ahead ? a.x + a.w : a.x, y = a.y + a.h / 2;
+      const end = ahead ? b.x : b.x + b.w, endY = b.y + b.h / 2;
+      d = `M${x} ${y}`; text = [(x + end) / 2, (y + endY) / 2 - 8, 'middle'];
+      for (const point of points) { d += curve(x, y, point.in, point.y) + `H${point.out}`; [x, y] = [point.out, point.y]; }
+      if (points.length) { const middle = points[points.length >> 1]; text = [(middle.in + middle.out) / 2, middle.y - 7, 'middle']; }
+      d += curve(x, y, end - side * 9, endY); head = `M${end - side * 10} ${endY - 6}v12L${end} ${endY}z`;
+    } else if (Math.abs(a.x - b.x) < 5) {
       const x = a.x + a.w / 2, down = b.y > a.y, y1 = down ? a.y + a.all : a.y, y2 = down ? b.y : b.y + to.offsetHeight;
       const tip = down ? -9 : 9;
       d = `M${x} ${y1}V${y2 + tip}`; head = `M${x - 6} ${y2 + tip}h12L${x} ${y2}z`; text = [x + 10, (y1 + y2) / 2 + 4, 'start'];
@@ -116,7 +128,7 @@ window.codeFlowDraw = (() => {
       const open = on.open.has(name), touched = ids.map((id) => change(flow.cards[id])).filter(Boolean);
       return [
         el('button', { class: 'fold', 'data-fold': name, 'aria-expanded': String(open), onclick: () => on.fold(name) }, touched.length > 0 && !open && stateDot('changed'), open ? opened : closed),
-        open && el('div', { class: 'folded' }, ...ids.map((id) => el('button', { 'data-row': id, style: tone(flow.cards[id].type), onclick: () => on.card(id) }, el('span', { class: 'kindbar' }), dot(flow.cards[id]), `${flow.cards[id].name}.${flow.cards[id].method}`))),
+        open && el('div', { class: 'folded' }, ...ids.map((id) => el('button', { 'data-row': id, style: tone(flow.cards[id].type), onclick: () => on.card(id) }, el('span', { class: 'kindbar' }), dot(flow.cards[id]), flow.cards[id].whole ? flow.cards[id].name : `${flow.cards[id].name}.${flow.cards[id].method}`))),
       ];
     };
     const node = (id) => {
@@ -130,13 +142,15 @@ window.codeFlowDraw = (() => {
           card.missing && el('span', { class: 'state missing' }, `${card.missing} not found`),
           found && el('span', { class: 'state' }, stateDot(found.state), found.state, ...numbers(found.added, found.removed), on.badge?.(id))),
         ...(card.folds ? fold(id, card.folds, `+${count} ${name}`, `Hide ${name}`) : []),
-        ...(card.deep ? fold(`${id} deep`, card.deep, `+${card.deep.length} deeper ${card.deep.length === 1 ? 'change' : 'changes'}`, 'Hide deeper changes') : []));
+        ...(card.deep ? fold(`${id} deep`, card.deep, `+${card.deep.length} deeper ${card.deep.length === 1 ? 'change' : 'changes'}`, 'Hide deeper changes') : []),
+        ...(card.groups ?? []).flatMap((group) => fold(`${id} ${group.name}`, group.ids, group.closed, group.opened)));
     };
-    const nodes = new Map(flow.columns.flat().map((id) => [id, node(id)])), lines = svg('svg', { width: 1, height: 1 });
+    const nodes = new Map(flow.columns.flat().map((id) => [id, flow.cards[id] ? node(id) : el('div', { class: 'node bend' })])), lines = svg('svg', { width: 1, height: 1 });
     world.append(lines, ...nodes.values());
-    place(world, nodes, flow.columns, flow.middle, 58, 44);
-    lightUp(world, nodes, flow.links.map((link) => {
-      const line = wire(nodes.get(link.from), nodes.get(link.to), { dashed: ['queues', 'triggers'].includes(link.kind), onclick: () => on.link(link), title: `${flow.cards[link.from].name} ${link.kind} ${flow.cards[link.to].name}`, between: [...nodes.values()] });
+    place(world, nodes, flow.columns, flow.middle, flow.labels ? 96 : 58, flow.labels || flow.close ? 24 : 44);
+    const cards = new Map([...nodes].filter(([id]) => flow.cards[id]));
+    lightUp(world, cards, flow.links.map((link) => {
+      const line = wire(nodes.get(link.from), nodes.get(link.to), { dashed: ['queues', 'triggers'].includes(link.kind), onclick: () => on.link(link), title: `${flow.cards[link.from].name} ${link.kind} ${flow.cards[link.to].name}`, between: link.bends ? [] : [...cards.values()], bends: link.bends?.map((id) => nodes.get(id)), label: link.label });
       lines.append(line);
       return [line, link.from, link.to];
     }));

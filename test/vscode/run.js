@@ -15,6 +15,7 @@ write(after);
 const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
 const done = spawnSync(process.argv[2], [root, `--extensionDevelopmentPath=${path.resolve(__dirname, '../../extension')}`, `--extensionTestsPath=${path.join(__dirname, 'suite.js')}`,
   `--user-data-dir=${path.join(base, 'profile')}`, `--extensions-dir=${path.join(base, 'extensions')}`, '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-gpu', '--disable-updates'], { env: { ...env, CODE_FLOW_RESULT: path.join(base, 'result.txt') }, timeout: 180000 });
-console.log(fs.existsSync(path.join(base, 'result.txt')) ? fs.readFileSync(path.join(base, 'result.txt'), 'utf8') : `no result: ${done.error ?? done.stderr}`);
+if (done.error) console.log(`VS Code: ${done.error.message}`);
+console.log(fs.existsSync(path.join(base, 'result.txt')) ? fs.readFileSync(path.join(base, 'result.txt'), 'utf8') : `no result: ${done.error ?? String(done.stderr).slice(0, 2000)}`);
 try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { console.log(`left behind: ${base}`); }
 process.exitCode = done.status ?? 1;

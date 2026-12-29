@@ -185,6 +185,19 @@ class Linker {
     return steps;
   }
 
+  /** Who leads to a method: Map(key -> [{ from, step }]), for the whole project. */
+  users() {
+    if (this.usedBy) return this.usedBy;
+    this.usedBy = new Map();
+    for (const from of this.keys()) for (const step of this.steps(from)) for (const to of Linker.targets(step)) {
+      if (!this.usedBy.has(to)) this.usedBy.set(to, []);
+      this.usedBy.get(to).push({ from, step });
+    }
+    return this.usedBy;
+  }
+
+  *keys() { for (const [name, { methods }] of this.classes) for (const method of methods.keys()) yield `${name}::${method}`; }
+
   /** The keys a step leads to. */
   static targets(step) { return step.kind === 'saves' ? step.observers : [step.to]; }
 

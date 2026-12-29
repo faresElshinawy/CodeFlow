@@ -1,8 +1,8 @@
 {
   "name": "code-flow",
   "displayName": "Code Flow",
-  "description": "Draws your Git changes in a Laravel project as a diagram: which files changed and how they work together.",
-  "version": "0.1.0",
+  "description": "Draws a Laravel project as a diagram: your Git changes, or any folder, file or method, and how they work together.",
+  "version": "0.2.0",
   "publisher": "faresElshinawy",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/faresElshinawy/CodeFlow.git" },
@@ -17,11 +17,24 @@
   },
   "contributes": {
     "commands": [
-      { "command": "codeFlow.show", "title": "Show changes as a diagram", "category": "Code Flow", "icon": "$(type-hierarchy)" }
+      { "command": "codeFlow.show", "title": "Show changes as a diagram", "category": "Code Flow", "icon": "$(type-hierarchy)" },
+      { "command": "codeFlow.choose", "title": "Draw a folder or file...", "category": "Code Flow" },
+      { "command": "codeFlow.showPlace", "title": "Show code flow", "category": "Code Flow" },
+      { "command": "codeFlow.showMethod", "title": "Show flow of this method", "category": "Code Flow" }
     ],
     "menus": {
       "scm/title": [
         { "command": "codeFlow.show", "when": "scmProvider == git", "group": "navigation" }
+      ],
+      "explorer/context": [
+        { "command": "codeFlow.showPlace", "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname == .php)", "group": "navigation@90" }
+      ],
+      "editor/context": [
+        { "command": "codeFlow.showMethod", "when": "resourceScheme == file && editorLangId == php", "group": "navigation@90" }
+      ],
+      "commandPalette": [
+        { "command": "codeFlow.showPlace", "when": "editorLangId == php" },
+        { "command": "codeFlow.showMethod", "when": "editorLangId == php" }
       ]
     },
     "configuration": {

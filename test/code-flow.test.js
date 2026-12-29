@@ -1,6 +1,7 @@
 const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync } = require('child_process');
 const { Repository } = require('../extension/changes'), { Index } = require('../extension/code/index'), { Session } = require('../extension/session');
+const { Explorer, layout } = require('../extension/code/explore');
 const { analyse } = require('../extension/code/features'), { FlowBuilder, TYPES } = require('../extension/code/flow'), { diffRows, count, shorten } = require('../extension/code/diff');
 const { before, after } = require('./shop');
 
@@ -135,6 +136,70 @@ test('a project without any commit shows every file as new', async () => {
   assert.ok((await read(other)).changes.every((change) => change.state === 'new'));
 });
 
+const explorer = async () => { const { model } = await result; return new Explorer(model, new FlowBuilder(model)); };
+
+test('a method shows who uses it and what it does', async () => {
+  const flow = (await explorer()).build('method app\\services\\pricemap::price');
+  assert.deepEqual(flow.columns.map((ids) => ids.map((id) => `${flow.cards[id].name}.${flow.cards[id].method}`)), [['OrderService.cancel()'], ['PriceMap.price()']]);
+  assert.equal(flow.links[0].kind, 'calls');
+});
+
+test('a controller method opens as its route', async () => {
+  const flow = (await explorer()).build('method app\\http\\controllers\\ordercontroller::cancel');
+  assert.equal(flow.title, 'Cancel');
+  assert.equal(flow.columns[0][0], 'route');
+});
+
+test('a file stands between its users and what it uses', async () => {
+  const flow = (await explorer()).build('file app/Services/OrderService.php'), [users, [own], uses] = flow.columns.map((ids) => ids.map((id) => flow.cards[id].name));
+  assert.equal(own, 'OrderService');
+  assert.ok(users.includes('OrderController') && users.includes('AppServiceProvider'));
+  assert.ok(uses.includes('Order') && uses.includes('RefundPayment') && uses.includes('PriceMap'));
+  assert.ok(flow.links.every((link) => link.at.length && link.at.every(([, line, code]) => line > 0 && code)));
+});
+
+test('a large folder shows its subfolders as blocks, a small one its files', async () => {
+  const one = await explorer(), app = one.build('folder app');
+  const names = Object.values(app.cards).filter((card) => card.folder).map((card) => card.name);
+  assert.ok(names.includes('Services') && names.includes('Models'));
+  const services = one.build('folder app/Services');
+  assert.ok(services.cards['app/Services/OrderService.php']);
+  assert.ok(services.links.some((link) => link.from.endsWith('OrderService.php') && link.to.endsWith('PriceMap.php')));
+  assert.ok(services.cards['app/Services/OrderService.php'].groups.some((group) => group.name === 'users'));
+});
+
+test('a place in the project leads to the method on that line, the file or the folder', async () => {
+  const one = await explorer(), { model } = await result, line = model.linker.method(CANCEL).method.line;
+  assert.equal(one.find('app/Services/OrderService.php', line + 1), `method ${CANCEL}`);
+  assert.equal(one.find('app/Services/OrderService.php', 1), 'file app/Services/OrderService.php');
+  assert.equal(one.find('app/Services'), 'folder app/Services');
+  assert.equal(one.find('app/Contracts/Orders.php', 5), `method ${CANCEL}`); // an interface leads to the class behind it
+  for (const nothing of ['', 'docs', '../secret', 'app/Serv']) assert.equal(one.find(nothing), null, nothing);
+});
+
+test('an unknown id draws nothing', async () => {
+  const one = await explorer();
+  for (const id of ['file ../../secret.php', 'folder nowhere', 'method x::y', 'something', '']) assert.equal(one.build(id), null, id);
+});
+
+test('every folder, file and method can be drawn', async () => {
+  const one = await explorer(), { folders, files } = one.places();
+  for (const id of [...folders.map((name) => `folder ${name}`), ...files.map((name) => `file ${name}`), ...[...(await result).model.linker.keys()].map((key) => `method ${key}`)]) {
+    const flow = one.build(id, true);
+    assert.ok(flow, id);
+    for (const link of flow.links) assert.ok(flow.cards[link.from] && flow.cards[link.to], id);
+    for (const card of Object.values(flow.cards)) for (const row of [...(card.folds ?? []), ...(card.deep ?? []), ...(card.groups ?? []).flatMap((group) => group.ids)]) assert.ok(flow.cards[row], id);
+  }
+});
+
+test('columns follow the links, also when files use each other in a circle', () => {
+  const links = [['a', 'b'], ['b', 'c'], ['c', 'a'], ['a', 'c'], ['c', 'd']].map(([from, to]) => ({ from, to }));
+  const { columns, links: drawn } = layout(['a', 'b', 'c', 'd', 'alone'], links), at = (id) => columns.findIndex((ids) => ids.includes(id));
+  assert.deepEqual(['a', 'b', 'c', 'd', 'alone'].map(at), [0, 1, 2, 3, 4]);
+  assert.equal(drawn.find((link) => link.from === 'a' && link.to === 'c').bends.length, 1);
+  assert.equal(new Set(columns.flat()).size, columns.flat().length);
+});
+
 test('the screen knows every type of card', () => {
   const drawing = fs.readFileSync(path.join(__dirname, '../extension/view/draw.js'), 'utf8');
   for (const type of TYPES) assert.match(drawing, new RegExp(`^    ${type}: \\['`, 'm'), type);
@@ -164,6 +229,13 @@ test('ten quick saves end with one list, the newest', async () => {
   const versions = sent.filter((message) => message.type === 'list').map((message) => message.version);
   assert.equal(versions.at(-1), one.turn);
   assert.deepEqual(versions, [...versions].sort((a, b) => a - b));
+});
+
+test('changes without a pause do not put off the refresh for ever', async () => {
+  const { sent, session: one } = session(shop(), 'php', 200), start = Date.now();
+  while (Date.now() - start < 1500) { one.refresh(undefined, 400); await new Promise((resolve) => setTimeout(resolve, 40)); }
+  one.stop();
+  assert.ok(sent.some((message) => message.type === 'busy'), 'nothing was read');
 });
 
 test('the screen can only ask by id', async () => {

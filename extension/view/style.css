@@ -218,3 +218,8 @@ nav button span:first-child { overflow-wrap: anywhere; }
 .empty { max-width: 520px; margin: 9vh auto; text-align: center; color: var(--soft); }
 .empty b { display: block; color: var(--ink); font-size: 18px; margin-bottom: 6px; }
 #page summary { cursor: pointer; width: max-content; margin: 4px 0 4px 14px; color: var(--soft); font-size: 13px; }
+
+.bend { height: 14px; }
+.title .names { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+#names { display: flex; align-items: center; gap: 7px; color: var(--soft); }
+.at code .dot { margin-right: 4px; }
