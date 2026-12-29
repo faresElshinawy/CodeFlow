@@ -2,7 +2,7 @@
   "name": "code-flow",
   "displayName": "Code Flow",
   "description": "Draws a Laravel project as a diagram: your Git changes, or any folder, file or method, and how they work together.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "faresElshinawy",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/faresElshinawy/CodeFlow.git" },
@@ -20,7 +20,12 @@
       { "command": "codeFlow.show", "title": "Show changes as a diagram", "category": "Code Flow", "icon": "$(type-hierarchy)" },
       { "command": "codeFlow.choose", "title": "Draw a folder or file...", "category": "Code Flow" },
       { "command": "codeFlow.showPlace", "title": "Show code flow", "category": "Code Flow" },
-      { "command": "codeFlow.showMethod", "title": "Show flow of this method", "category": "Code Flow" }
+      { "command": "codeFlow.showMethod", "title": "Show flow of this method", "category": "Code Flow" },
+      { "command": "codeFlow.saveNote", "title": "Save note", "category": "Code Flow" },
+      { "command": "codeFlow.editNote", "title": "Edit", "category": "Code Flow", "icon": "$(edit)" },
+      { "command": "codeFlow.deleteNote", "title": "Delete", "category": "Code Flow", "icon": "$(trash)" },
+      { "command": "codeFlow.keepNote", "title": "Save note", "category": "Code Flow" },
+      { "command": "codeFlow.cancelNote", "title": "Cancel", "category": "Code Flow" }
     ],
     "menus": {
       "scm/title": [
@@ -34,7 +39,23 @@
       ],
       "commandPalette": [
         { "command": "codeFlow.showPlace", "when": "editorLangId == php" },
-        { "command": "codeFlow.showMethod", "when": "editorLangId == php" }
+        { "command": "codeFlow.showMethod", "when": "editorLangId == php" },
+        { "command": "codeFlow.saveNote", "when": "false" },
+        { "command": "codeFlow.editNote", "when": "false" },
+        { "command": "codeFlow.deleteNote", "when": "false" },
+        { "command": "codeFlow.keepNote", "when": "false" },
+        { "command": "codeFlow.cancelNote", "when": "false" }
+      ],
+      "comments/commentThread/context": [
+        { "command": "codeFlow.saveNote", "when": "commentController == codeFlow && commentThreadIsEmpty", "group": "inline" }
+      ],
+      "comments/comment/title": [
+        { "command": "codeFlow.editNote", "when": "commentController == codeFlow && comment == codeFlowNote", "group": "inline@1" },
+        { "command": "codeFlow.deleteNote", "when": "commentController == codeFlow && comment == codeFlowNote", "group": "inline@2" }
+      ],
+      "comments/comment/context": [
+        { "command": "codeFlow.cancelNote", "when": "commentController == codeFlow && comment == codeFlowNote", "group": "inline@1" },
+        { "command": "codeFlow.keepNote", "when": "commentController == codeFlow && comment == codeFlowNote", "group": "inline@2" }
       ]
     },
     "configuration": {

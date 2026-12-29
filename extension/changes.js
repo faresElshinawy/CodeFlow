@@ -1,11 +1,12 @@
 // Which files differ between a commit and the files on disk, with both texts.
 
-const fs = require('fs/promises'), path = require('path');
+const fs = require('fs/promises'), path = require('path'), { createHash } = require('crypto');
 const { run } = require('./run');
 
 const MAX_SIZE = 2 * 1024 * 1024;
 const isTest = (file) => /(^|\/)tests?\//i.test(file) || /Test\.php$/.test(file);
 const asText = (buffer) => (buffer.length > MAX_SIZE || buffer.includes(0) ? null : buffer.toString('utf8'));
+const idOf = (buffer) => buffer && createHash('sha1').update(buffer).digest('hex');
 const list = (buffer) => buffer.toString().split('\0').filter(Boolean);
 
 class Repository {
@@ -18,16 +19,18 @@ class Repository {
 
   /**
    * @param from the commit to compare with: HEAD, or HEAD^ to include the last commit (of a merge: its first parent)
-   * @returns [{ path, oldPath, state: new|changed|deleted, test, binary, oldText, newText }]
+   * @returns [{ path, oldPath, state: new|changed|deleted, test, binary, oldText, newText, staged, unstaged, untracked, missing }]
    */
   async changes(from = 'HEAD', signal) {
     const hasCommit = await this.exists(from, signal);
-    const [prefix, differences, untracked] = await Promise.all([
+    const [prefix, differences, untracked, unstaged, staged] = await Promise.all([
       this.git(['rev-parse', '--show-prefix'], { signal }),
       hasCommit ? this.git(['diff', '--name-status', '-z', '-M', '--no-ext-diff', '--relative', from, '--', '.'], { signal }) : this.git(['ls-files', '-z', '--cached'], { signal }),
       this.git(['ls-files', '-z', '--others', '--exclude-standard'], { signal }),
-    ]);
-    const files = list(untracked).map((file) => ({ path: file, oldPath: file }));
+      this.git(['diff', '--name-only', '-z', '--no-ext-diff', '--relative', '--', '.'], { signal }),
+      this.git(['diff', '--cached', '--name-only', '-z', '--no-ext-diff', '--relative', '--', '.'], { signal }),
+    ]).then((answers) => [answers[0], answers[1], ...answers.slice(2).map((answer) => new Set(list(answer)))]);
+    const files = [...untracked].map((file) => ({ path: file, oldPath: file }));
     if (hasCommit) {
       const parts = list(differences);
       for (let index = 0; index < parts.length;) {
@@ -42,7 +45,11 @@ class Repository {
       const now = await fs.readFile(path.join(this.root, file.path)).catch(() => undefined), before = old[index];
       if (!now && !before) return null;
       const [oldText, newText] = [before && asText(before), now && asText(now)];
-      return { ...file, state: !before ? 'new' : !now ? 'deleted' : 'changed', test: isTest(file.path), binary: oldText === null || newText === null, oldText, newText };
+      return {
+        ...file, state: !before ? 'new' : !now ? 'deleted' : 'changed', test: isTest(file.path), binary: oldText === null || newText === null, oldText, newText,
+        ...((oldText === null || newText === null) && { oldId: idOf(before), newId: idOf(now) }),
+        staged: staged.has(file.path), unstaged: unstaged.has(file.path) || untracked.has(file.path), untracked: untracked.has(file.path), missing: !now,
+      };
     }));
     return found.filter(Boolean).sort((a, b) => (a.path < b.path ? -1 : 1));
   }

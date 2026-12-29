@@ -33,7 +33,7 @@ function routes(files) {
   });
 }
 
-/** The changed methods of one file, and whether anything outside its methods changed. */
+/** The changed methods of one file, and the code outside its methods if that changed. */
 function changedMethods(change, now, old) {
   const read = (version) => {
     const lines = toLines(version?.text), methods = new Map(), inside = new Set();
@@ -48,12 +48,12 @@ function changedMethods(change, now, old) {
   const after = read(now), before = read(old), found = [];
   for (const [key, { owner, method, text }] of after.methods) {
     const was = before.methods.get(key);
-    if (was?.text !== text) found.push({ key, owner, name: method.name, line: method.line, state: was ? 'changed' : 'new', oldText: was?.text ?? '', newText: text });
+    if (was?.text !== text) found.push({ key, owner, name: method.name, line: method.line, oldLine: was?.method.line ?? 1, state: was ? 'changed' : 'new', oldText: was?.text ?? '', newText: text });
   }
   for (const [key, { owner, method, text }] of before.methods) {
-    if (!after.methods.has(key)) found.push({ key, owner, name: method.name, line: method.line, state: 'deleted', oldText: text, newText: '' });
+    if (!after.methods.has(key)) found.push({ key, owner, name: method.name, line: method.line, oldLine: method.line, state: 'deleted', oldText: text, newText: '' });
   }
-  return { methods: found, rest: after.rest !== before.rest };
+  return { methods: found, rest: after.rest !== before.rest && { old: before.rest, now: after.rest } };
 }
 
 function analyse(world, changes) {
@@ -61,7 +61,8 @@ function analyse(world, changes) {
   const changed = new Map();
   for (const file of files) {
     const now = world.now.get(file.path), old = world.old.get(file.oldPath);
-    Object.assign(file, { methods: [], rest: true, broken: now?.broken });
+    const whole = (text, id) => (text == null ? id ?? '' : toLines(text).join('\n'));
+    Object.assign(file, { methods: [], rest: { old: whole(file.oldText, file.oldId), now: whole(file.newText, file.newId) }, broken: now?.broken });
     if (!now?.facts && !old?.facts) continue;
     const found = changedMethods(file, now, old);
     file.rest = found.rest;
@@ -112,7 +113,7 @@ function analyse(world, changes) {
   // A helper that more than half of all features use says nothing about one of them.
   const helpers = new Set([...classUse].filter(([, uses]) => features.size >= 10 && uses > features.size / 2).map(([name]) => name));
 
-  return { linker, before, files, tests: changes.length - files.length, changed, features, listed: [...listed], shared: shared.sort((a, b) => b.features.length - a.features.length), other, otherFiles: files.filter((file) => !file.methods.length), helpers };
+  return { users, linker, before, files, tests: changes.length - files.length, changed, features, listed: [...listed], shared: shared.sort((a, b) => b.features.length - a.features.length), other, otherFiles: files.filter((file) => !file.methods.length), helpers };
 }
 
 module.exports = { analyse, routes, words, shortName };

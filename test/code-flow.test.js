@@ -215,7 +215,8 @@ test('line differences', () => {
   assert.equal(shorten(diffRows(long.join('\n'), long.with?.(25, 'x').join('\n') ?? [...long.slice(0, 25), 'x', ...long.slice(26)].join('\n'))).length, 10);
 });
 
-const session = (folder, php = 'php', wait = 20) => { const sent = []; return { sent, session: new Session(new Repository(folder), php, (message) => sent.push(message), wait) }; };
+const memory = () => { const all = new Map(); return { get: (key, otherwise) => structuredClone(all.get(key) ?? otherwise), update: (key, value) => { all.set(key, structuredClone(value)); } }; };
+const session = (folder, php = 'php', wait = 20, store = memory()) => { const sent = []; return { sent, session: new Session(new Repository(folder), php, (message) => sent.push(message), store, wait) }; };
 
 test('ten quick saves end with one list, the newest', async () => {
   const other = shop(), { sent, session: one } = session(other);
@@ -236,6 +237,141 @@ test('changes without a pause do not put off the refresh for ever', async () => 
   while (Date.now() - start < 1500) { one.refresh(undefined, 400); await new Promise((resolve) => setTimeout(resolve, 40)); }
   one.stop();
   assert.ok(sent.some((message) => message.type === 'busy'), 'nothing was read');
+});
+
+const last = (sent, type) => sent.filter((message) => message.type === type).at(-1);
+const SERVICE = 'app/Services/OrderService.php', fileOf = (one, name) => one.model.files.findIndex((file) => file.path === name);
+const change = (folder, file, from, to) => { const full = path.join(folder, file), text = fs.readFileSync(full, 'utf8'); assert.ok(text.includes(from), from); fs.writeFileSync(full, text.replace(from, to)); };
+/** A shop with two changed methods in one file, and changed code outside them. */
+const twoChanges = async (store) => {
+  const folder = shop(), made = session(folder, 'php', 20, store);
+  change(folder, SERVICE, 'OldMath::half(3);', 'OldMath::half(4);'); change(folder, SERVICE, "'pruned'", "'gone'"); change(folder, SERVICE, 'use CountsThings;', 'use CountsThings; // x');
+  await made.session.refresh(0);
+  return { folder, ...made };
+};
+
+test('a tick belongs to one method, and the file is done when all its parts are', async () => {
+  const { sent, session: one } = await twoChanges(), file = fileOf(one, SERVICE);
+  assert.deepEqual(last(sent, 'review').open[file], { names: ['cancel()', 'prune()', 'outside the methods'], of: 3 });
+  one.answer({ type: 'tick', method: CANCEL, on: true });
+  assert.deepEqual(last(sent, 'review').open[file].names, ['prune()', 'outside the methods']);
+  assert.deepEqual(last(sent, 'review').features, [[...one.model.features.values()].find((feature) => feature.title === 'Cancel').id]);
+  one.answer({ type: 'tick', file, version: one.turn, on: true });
+  assert.deepEqual(last(sent, 'review').open[file].names, []);
+  one.answer({ type: 'tick', method: CANCEL, on: false });
+  assert.deepEqual(last(sent, 'review').open[file].names, ['cancel()']);
+});
+
+test('a tick clears when its own code changes, and only then', async () => {
+  const store = memory(), { folder, sent, session: one } = await twoChanges(store);
+  one.answer({ type: 'tick', file: fileOf(one, SERVICE), version: one.turn, on: true });
+  const open = async () => { await one.refresh(0); return last(sent, 'review').open[fileOf(one, SERVICE)].names; };
+  change(folder, SERVICE, "'gone'", "'away'");
+  assert.deepEqual(await open(), ['prune()']);
+  change(folder, SERVICE, "'away'", "'gone'"); // back to what was reviewed
+  assert.deepEqual(await open(), []);
+  git(folder, 'add', '-A');
+  assert.deepEqual(await open(), [], 'staging');
+  fs.writeFileSync(path.join(folder, SERVICE), fs.readFileSync(path.join(folder, SERVICE), 'utf8').replace(/\n/g, '\r\n'));
+  assert.deepEqual(await open(), [], 'Windows line endings');
+  const later = session(folder, 'php', 20, store);
+  await later.session.refresh(0);
+  assert.deepEqual(last(later.sent, 'review').open[0].names, [], 'after a restart');
+});
+
+test('a note follows its line, and says so when the line is gone', async () => {
+  const { folder, sent, session: one } = await twoChanges(), line = fs.readFileSync(path.join(folder, SERVICE), 'utf8').split('\n').findIndex((text) => text.includes("'gone'")) + 1;
+  one.answer({ type: 'note', file: fileOf(one, SERVICE), version: one.turn, side: 'new', line, body: ' Why gone? ' });
+  assert.equal(one.notes.all[0].body, 'Why gone?');
+  change(folder, SERVICE, 'class OrderService', '// one\n// two\nclass OrderService');
+  await one.refresh(0);
+  assert.deepEqual([one.notes.all[0].line, one.notes.all[0].lost], [line + 2, false]);
+  assert.match(one.notes.asText(), new RegExp(`^app/Services/OrderService\\.php:${line + 2}\\n> .*'gone'.*\\nWhy gone\\?$`));
+  change(folder, SERVICE, "'gone'", "'other'");
+  await one.refresh(0);
+  assert.equal(last(sent, 'review').notes[0].lost, true);
+  one.answer({ type: 'changeNote', id: one.notes.all[0].id });
+  assert.equal(one.notes.all.length, 0);
+});
+
+test('a note that was typed while the file changed finds its line', async () => {
+  const { folder, session: one } = await twoChanges(), text = fs.readFileSync(path.join(folder, SERVICE), 'utf8').split('\n'), line = text.findIndex((row) => row.includes("'gone'")) + 1;
+  change(folder, SERVICE, 'class OrderService', '// one\nclass OrderService');
+  await one.refresh(0);
+  one.answer({ type: 'note', file: fileOf(one, SERVICE), version: one.turn, side: 'new', line, seen: text[line - 1], body: 'x' });
+  assert.deepEqual([one.notes.all[0].line, one.notes.all[0].text], [line + 1, text[line - 1].trim()]);
+});
+
+test('a note on a removed line, and notes that make no sense', async () => {
+  const { sent, session: one } = await twoChanges(), file = fileOf(one, SERVICE), old = before[SERVICE].split('\n').findIndex((text) => text.includes('half(3)')) + 1, version = one.turn;
+  one.answer({ type: 'note', file, version, side: 'old', line: old, body: 'was 3' });
+  assert.equal(last(sent, 'review').notes[0].file, file);
+  one.answer({ type: 'file', id: file, version });
+  assert.ok(last(sent, 'file').file.rows.some((row) => row.sign === '-' && row.old === old && row.text.includes('half(3)')));
+  for (const wrong of [{ line: 99999 }, { line: 0 }, { line: 1.5 }, { side: 'up' }, { body: 7 }, { body: '  ' }, { file: 77 }, { version: version - 1 }, { path: '../../x' , file: 77 }]) one.answer({ type: 'note', file, version, side: 'new', line: 3, body: 'x', ...wrong });
+  assert.equal(one.notes.all.length, 1);
+});
+
+const { discard, stage } = require('../extension/review/gitActions');
+/** Plays VS Code's Git support, with the same commands that it uses. */
+const act = async (work, folder, name, { from = 'HEAD', agree = true, isUnsaved = () => false } = {}) => {
+  const repository = new Repository(folder), { changes, model } = await read(folder, from), asked = [], done = [];
+  const code = { status: async () => {}, add: async (files) => { done.push('add'); git(folder, 'add', '--', ...files); }, clean: async (files) => { done.push('clean'); for (const one of files) git(folder, 'ls-files', '--error-unmatch', '--', one) && git(folder, 'checkout', '-q', '--', one); } };
+  const file = model.files.find((one) => one.path === name);
+  file.rows ??= diffRows(file.oldText ?? '', file.newText ?? '');
+  const no = await work({ git: code, repository, file, from, isUnsaved, confirm: async (title, text, button) => { asked.push(`${title} ${text} ${button}`); return agree; } });
+  return { no, asked, done, changes };
+};
+
+test('discard asks first, and says what is lost', async () => {
+  const { folder } = await twoChanges(), text = () => fs.readFileSync(path.join(folder, SERVICE), 'utf8'), mine = text();
+  const cancelled = await act(discard, folder, SERVICE, { agree: false });
+  assert.deepEqual(cancelled.done, []);
+  assert.equal(text(), mine);
+  assert.match(cancelled.asked[0], /^Discard app\/Services\/OrderService\.php\? You lose 6 changed lines, in 2 changed methods\. This cannot be undone\. Discard changes$/);
+  await act(discard, folder, SERVICE);
+  assert.equal(text(), before[SERVICE]);
+});
+
+test('discard keeps the staged part, and counts only what is lost', async () => {
+  const { folder } = await twoChanges(), staged = fs.readFileSync(path.join(folder, SERVICE), 'utf8');
+  git(folder, 'add', '-A');
+  change(folder, SERVICE, "'gone'", "'later'");
+  const { asked } = await act(discard, folder, SERVICE);
+  assert.match(asked[0], /You lose 2 changed lines\. The staged part stays\./);
+  assert.equal(fs.readFileSync(path.join(folder, SERVICE), 'utf8'), staged);
+});
+
+test('discard is refused when it would do nothing or lose unsaved text', async () => {
+  const { folder } = await twoChanges();
+  assert.match((await act(discard, folder, SERVICE, { from: 'HEAD', isUnsaved: () => true })).no, /not saved/);
+  let calls = 0;
+  const typed = await act(discard, folder, SERVICE, { isUnsaved: () => calls++ > 0 }); // typed while the question was open
+  assert.match(typed.no, /in the meantime/);
+  assert.deepEqual(typed.done, []);
+  git(folder, 'add', '-A');
+  const { no, asked, done } = await act(discard, folder, SERVICE);
+  assert.match(no, /Unstage it first/);
+  assert.deepEqual([asked, done], [[], []]);
+  git(folder, 'commit', '-qm', 'x');
+  const committed = await act(discard, folder, SERVICE, { from: 'HEAD^' });
+  assert.match(committed.no, /Uncommitted changes/);
+  assert.deepEqual(committed.done, []);
+});
+
+test('stage takes the whole file', async () => {
+  const { folder } = await twoChanges();
+  assert.equal((await act(stage, folder, SERVICE)).no, null);
+  assert.equal(git(folder, 'diff', '--cached', '--name-only').trim(), SERVICE);
+});
+
+test('a deleted file and a new file have their own question', async () => {
+  const folder = shop();
+  fs.rmSync(path.join(folder, 'app/Services/OldMath.php')); write(folder, { 'app/Services/NewThing.php': after['app/Services/NewThing.php'] });
+  const gone = await act(discard, folder, 'app/Services/OldMath.php');
+  assert.match(gone.asked[0], /comes back as it was\. Bring file back$/);
+  assert.ok(fs.existsSync(path.join(folder, 'app/Services/OldMath.php')));
+  assert.match((await act(discard, folder, 'app/Services/NewThing.php', { agree: false })).asked[0], /The new file is deleted: 5 changed lines\. By default VS Code puts it in the Recycle Bin\. Delete file$/);
 });
 
 test('the screen can only ask by id', async () => {

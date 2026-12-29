@@ -41,12 +41,12 @@ class FlowBuilder {
   /** A card for a method. Its code has "+", "-" or " " before each line. */
   card(key, more = {}) {
     const { linker, removed } = this.source(key), { class: owner, method, file } = linker.method(key), change = this.changed.get(key);
-    const rows = change ? diffRows(change.oldText, change.newText, method.line) : toLines(linker.files.get(file).text).slice(method.line - 1, method.end).map((text, index) => ({ sign: ' ', line: method.line + index, text }));
+    const rows = change ? diffRows(change.oldText, change.newText, method.line, change.oldLine) : toLines(linker.files.get(file).text).slice(method.line - 1, method.end).map((text, index) => ({ sign: ' ', line: method.line + index, text }));
     const indent = Math.min(...rows.filter((row) => row.text.trim()).map((row) => row.text.match(/^\s*/)[0].length));
     return {
       flow: removed ? null : `method ${key}`, type: this.type(owner), name: owner.kind === 'functions' ? file.split('/').at(-1) : shortName(owner.name), method: `${method.name}()`, file, line: method.line,
       code: rows.map((row) => row.sign + row.text.slice(indent)).join('\n'),
-      ...(change && { state: change.state, ...count(rows) }), gone: removed, fileId: this.files.findIndex((one) => one.path === file || one.oldPath === file), unknown: linker.steps(key).unknown, ...more,
+      ...(change && { key, state: change.state, oldLine: change.oldLine, ...count(rows) }), gone: removed, fileId: this.files.findIndex((one) => one.path === file || one.oldPath === file), unknown: linker.steps(key).unknown, ...more,
     };
   }
 

@@ -223,3 +223,12 @@ nav button span:first-child { overflow-wrap: anywhere; }
 .title .names { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 #names { display: flex; align-items: center; gap: 7px; color: var(--soft); }
 .at code .dot { margin-right: 4px; }
+
+.actions button:disabled { opacity: .5; }
+nav .tick, #page .tick { width: 15px; height: 15px; margin-left: 0; flex: none; }
+nav .tick svg, #page .tick svg { width: 10px; height: 10px; }
+.noted { border: 1px solid var(--edge); border-radius: 9px; background: var(--card); }
+#page .noted > button { border: 0; background: none; font-weight: 600; }
+.noted code { display: block; padding: 0 14px; color: var(--soft); font: 13px Consolas, monospace; overflow-wrap: anywhere; }
+.noted p { margin: 6px 14px; white-space: pre-wrap; }
+.noted .buttons { padding: 0 14px 10px; }
