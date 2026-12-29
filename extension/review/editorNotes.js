@@ -9,7 +9,7 @@ class EditorNotes {
   constructor(on) {
     this.on = on;
     this.threads = new Map();
-    this.controller = vscode.comments.createCommentController('codeFlow', 'Code Flow notes');
+    this.controller = vscode.comments.createCommentController('clarimap', 'Clarimap notes');
     this.controller.options = { prompt: 'Write a note', placeHolder: 'Only you can see it' };
     this.controller.commentingRangeProvider = { provideCommentingRanges: (document) => (on.fileOf(document.uri) ? [new vscode.Range(0, 0, document.lineCount - 1, 0)] : []) };
   }
@@ -38,7 +38,7 @@ class EditorNotes {
   }
 
   // Plain text while it is written, and shown as text: a note is not Markdown.
-  comment(note, mode) { return { id: note.id, author: { name: 'You' }, contextValue: 'codeFlowNote', mode, body: mode === vscode.CommentMode.Editing ? note.body : new vscode.MarkdownString().appendText(note.body), note, text: note.body }; }
+  comment(note, mode) { return { id: note.id, author: { name: 'You' }, contextValue: 'clarimapNote', mode, body: mode === vscode.CommentMode.Editing ? note.body : new vscode.MarkdownString().appendText(note.body), note, text: note.body }; }
 
   /** The box of a new note was sent. */
   save({ thread, text }) {

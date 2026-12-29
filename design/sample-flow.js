@@ -1,6 +1,6 @@
 // The example the design page draws. The shop, its classes and its code are invented.
 // Lines of `code` start with "+" (added), "-" (removed) or " " (not changed). See README.md for all fields.
-(window.codeFlowExamples ??= []).push({
+(window.clarimapExamples ??= []).push({
   name: 'Online shop (invented)',
   title: 'Cancel order',
   route: 'PUT /api/orders/{order}/cancel',

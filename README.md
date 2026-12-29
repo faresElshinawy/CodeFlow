@@ -1,33 +1,28 @@
-# Code Flow
+# Code Clarimap
 
-See what your Git changes do, and review them, as a diagram inside VS Code. For Laravel, projects made of modules, and plain PHP.
+Your PHP code, made clear. See how it works together as a map, and review your Git changes on it, inside VS Code. For Laravel, projects made of modules, and plain PHP.
 
 ![The list of changes on the left and the diagram on the right](docs/overview.png)
 
 ## What you can do with it
 
-- **See what changed, and where it matters.** Code Flow finds the routes that use your changed code and draws each one: route, validation, controller, service, and what is saved, queued and answered.
+- **See what changed, and where it matters.** Clarimap finds the routes that use your changed code and draws each one: route, validation, controller, service, and what is saved, queued and answered.
 - **Review step by step.** Go from change to change, tick what you have checked, and write notes on lines.
 - **Understand code you do not know.** Draw any folder, file or method, changed or not, and see who uses it and what it uses.
 
 ## Install
 
-You need VS Code 1.90 or newer, Git, PHP 8.1 or newer, and Python 3 to pack the extension.
+Open **Extensions** in VS Code (Ctrl+Shift+X), search for **Code Clarimap** and click **Install**. Or run:
 
 ```bash
-git clone https://github.com/faresElshinawy/CodeFlow.git
-cd CodeFlow
-python pack.py
-code --install-extension code-flow.vsix
+code --install-extension faresElshinawy.code-clarimap
 ```
 
-Then press Ctrl+Shift+P in VS Code and run **Developer: Reload Window**.
-
-To update: `git pull`, `python pack.py`, then the last command with `--force`, and reload the window.
+You need VS Code 1.90 or newer, Git, and PHP 8.1 or newer. If PHP is not in your PATH, set `clarimap.phpPath` in your user settings.
 
 ## Review your changes
 
-1. **Open Code Flow.** Click its icon in the side bar, or press Shift+Alt+D. The number on the icon counts the changes that you have not reviewed.
+1. **Open Clarimap.** Click its icon in the side bar, or press Shift+Alt+D. The number on the icon counts the changes that you have not reviewed.
 2. **Pick a feature** in the list, for example "Cancel order". The changed methods are listed under it. A click on one opens exactly that change.
 3. **Click "Start review"** above the diagram. A window shows the first change, with old lines in red and new lines in green.
 4. **Check it.** Click **Reviewed** at the bottom to tick it, or the + or − beside a line to write a note. The circle on a card in the diagram ticks it too.
@@ -84,7 +79,7 @@ This works for code of your own project. Names from Laravel or other packages, a
 
 ### Your own classes
 
-Not everything is a controller or a service. Code Flow shows each class by what it is: interface, abstract class, trait, enum, function, or class with its folder. The arrows show how they belong together:
+Not everything is a controller or a service. Clarimap shows each class by what it is: interface, abstract class, trait, enum, function, or class with its folder. The arrows show how they belong together:
 
 | In your code | In the diagram |
 |---|---|
@@ -166,8 +161,8 @@ The menu at the top of the diagram says what you are looking at. Choose:
 
 | To draw | Do this |
 |---|---|
-| A folder or file | Right-click it in the Explorer and choose **Code Flow: show how this works together** |
-| A method | Right-click inside it in the editor and choose **Code Flow: show how this method works** |
+| A folder or file | Right-click it in the Explorer and choose **Clarimap: show how this works together** |
+| A method | Right-click inside it in the editor and choose **Clarimap: show how this method works** |
 | Something you search for | Click **Draw a folder or file…** at the top of the diagram |
 
 - **A folder** shows its files and how they use each other. A large one shows its subfolders as blocks. Click a block to go in.
@@ -178,7 +173,7 @@ Right-click a card or an item of the list for more: open the file or the diff, s
 
 ## Choose your own colors
 
-Background, text, cards and buttons follow your VS Code theme. Only colors with a meaning are Code Flow's own: the types of cards, the marks for new, changed and deleted, and the main button.
+Background, text, cards and buttons follow your VS Code theme. Only colors with a meaning are Clarimap's own: the types of cards, the marks for new, changed and deleted, and the main button.
 
 To change any of them, click **Colors** at the top of the diagram. You can change the background, cards, text, buttons, the marks for new, changed and deleted, and the color of each type of card. You see every change at once, and a line below tells you if some text gets hard to read. **Back to the original colors** undoes it all. Dark and light themes have their own colors.
 
@@ -188,7 +183,7 @@ The **Keys** button at the bottom shows these too.
 
 | Key | What it does |
 |---|---|
-| Shift+Alt+D | Open Code Flow |
+| Shift+Alt+D | Open Clarimap |
 | N, P | Next and previous change. With the window open it shows the code, otherwise the diagram moves there |
 | Tab, Enter | Go to the next card, arrow or name in the code, and open it |
 | Arrow keys, + and −, 0 | Move, zoom, and fit the diagram |
@@ -201,8 +196,8 @@ Cards, arrows and lines have names for screen readers.
 
 | You see | Do this |
 |---|---|
-| No Code Flow icon | Reload the window. If VS Code does not trust the folder, run **Workspaces: Manage Workspace Trust** |
-| "PHP was not found" | Set `codeFlow.phpPath` in your user settings to the full path of your PHP program |
+| No Clarimap icon | Reload the window. If VS Code does not trust the folder, run **Workspaces: Manage Workspace Trust** |
+| "PHP was not found" | Set `clarimap.phpPath` in your user settings to the full path of your PHP program |
 | "Nothing is uncommitted" | Click **Show the last commit** |
 | "Calls could not be followed" | The code does not say which class a value has. A type, or a comment such as `@return Collection<int, Order>`, helps |
 
@@ -215,13 +210,13 @@ Cards, arrows and lines have names for screen readers.
 | Plain PHP | Pages show what they call and include. A changed page is listed like a feature, under "Scripts in …" |
 | A folder without Git | You can draw any folder, file or method. The lists of changes stay empty |
 
-It reads every PHP file in the project, in any folder. It leaves out `vendor`, `node_modules`, `storage`, tests, Blade views, and files above 512 KB, which hold data and not code. To leave out more, add folders to `codeFlow.exclude` in your settings, for example `["legacy", "app/Old"]`.
+It reads every PHP file in the project, in any folder. It leaves out `vendor`, `node_modules`, `storage`, tests, Blade views, and files above 512 KB, which hold data and not code. To leave out more, add folders to `clarimap.exclude` in your settings, for example `["legacy", "app/Old"]`.
 
 A first look at a very large project takes a few seconds. After that, only changed files are read again.
 
 ## Memory
 
-The number at the bottom of the diagram, such as "Memory: 12 MB", is what Code Flow keeps. A click shows more, and **Free the memory** gives it back. The drawing stays, and your next click reads the project again. VS Code runs all extensions in one process, so the number is an estimate.
+The number at the bottom of the diagram, such as "Memory: 12 MB", is what Clarimap keeps. A click shows more, and **Free the memory** gives it back. The drawing stays, and your next click reads the project again. VS Code runs all extensions in one process, so the number is an estimate.
 
 - A project of 1,500 files needs about 12 MB, one of 14,000 files about 130 MB.
 - While it reads, it starts up to ten small PHP programs. With little free memory it starts fewer and takes longer. It never refuses.
@@ -241,10 +236,21 @@ A drawing starts short, so that you can read it. Nothing is left out for good: *
 
 ## Work on it
 
+To install it from the source, you also need Python 3:
+
+```bash
+git clone https://github.com/faresElshinawy/CodeFlow.git
+cd CodeFlow
+python pack.py
+code --install-extension code-clarimap.vsix --force
+```
+
+Then press Ctrl+Shift+P and run **Developer: Reload Window**.
+
 There is nothing to build. After a change, pack and install again.
 
 ```bash
-node --test test/code-flow.test.js                   # needs Node 18, PHP and Git
+node --test test/clarimap.test.js                   # needs Node 18, PHP and Git
 node test/vscode/run.js "C:/path/to/Code.exe"        # opens a separate VS Code for a few seconds
 ```
 
@@ -255,7 +261,7 @@ extension/   extension.js and project.js connect it to VS Code
   view/      the diagram
 design/      the first design, with an invented shop. Open mockup.html in a browser
 test/        the tests, with another small invented shop
-pack.py      makes code-flow.vsix
+pack.py      makes code-clarimap.vsix
 ```
 
 ## License

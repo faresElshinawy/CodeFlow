@@ -4,18 +4,18 @@ const vscode = require('vscode'), assert = require('assert'), fs = require('fs')
 const until = async (what, check) => { for (let tries = 0; tries < 200; tries++) { const found = await check(); if (found) return found; await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error(`waited too long for: ${what}`); };
 
 exports.run = async () => {
-  const lines = [], save = (line) => fs.writeFileSync(process.env.CODE_FLOW_RESULT, [...lines, line].join('\n'));
+  const lines = [], save = (line) => fs.writeFileSync(process.env.CLARIMAP_RESULT, [...lines, line].join('\n'));
   const step = async (name, work) => {
     save(`FAIL ${name}: did not finish`);
     try { await work(); lines.push(`ok   ${name}`); } catch (error) { lines.push(`FAIL ${name}: ${error.message}`); }
     save('');
   };
-  const extension = vscode.extensions.getExtension('faresElshinawy.code-flow'), root = vscode.workspace.workspaceFolders[0].uri.fsPath;
+  const extension = vscode.extensions.getExtension('faresElshinawy.code-clarimap'), root = vscode.workspace.workspaceFolders[0].uri.fsPath;
   const { current, sideBar } = await extension.activate();
   let session, receive;
 
   await step('the command opens the panel', async () => {
-    await vscode.commands.executeCommand('codeFlow.show');
+    await vscode.commands.executeCommand('clarimap.show');
     ({ session, receive } = await until('the project', current));
     assert.ok(current().panel);
   });
@@ -58,18 +58,18 @@ exports.run = async () => {
     assert.match(vscode.window.activeTextEditor.document.fileName, /Names with spaces\.php$/);
   });
   await step('a folder of the Explorer is drawn', async () => {
-    await vscode.commands.executeCommand('codeFlow.showPlace', vscode.Uri.file(path.join(root, 'app', 'Services')));
+    await vscode.commands.executeCommand('clarimap.showPlace', vscode.Uri.file(path.join(root, 'app', 'Services')));
     await until('the folder', () => session.flow?.id === 'folder app/Services');
   });
   await step('the method at the cursor is drawn', async () => {
     const editor = await vscode.window.showTextDocument(vscode.Uri.file(path.join(root, 'app/Services/PriceMap.php'))), line = editor.document.getText().split('\n').findIndex((text) => text.includes('function price'));
     editor.selection = new vscode.Selection(line, 0, line, 0);
-    await vscode.commands.executeCommand('codeFlow.showMethod');
+    await vscode.commands.executeCommand('clarimap.showMethod');
     await until('the method', () => session.flow?.id === 'method app\\services\\pricemap::price');
   });
   await step('the new commands are in the menus', async () => {
     const all = await vscode.commands.getCommands(true);
-    for (const name of ['show', 'choose', 'showPlace', 'showMethod', 'pick', 'deleteAll', 'menuOpen', 'menuTick']) assert.ok(all.includes(`codeFlow.${name}`), name);
+    for (const name of ['show', 'choose', 'showPlace', 'showMethod', 'pick', 'deleteAll', 'menuOpen', 'menuTick']) assert.ok(all.includes(`clarimap.${name}`), name);
   });
   await step('saving a file refreshes the diagram', async () => {
     const file = vscode.Uri.file(path.join(root, 'app/Models/Customer.php')), document = await vscode.workspace.openTextDocument(file), edit = new vscode.WorkspaceEdit();
@@ -96,15 +96,15 @@ exports.run = async () => {
   });
   await step('a note from the editor is saved, edited and deleted', async () => {
     const { editorNotes } = current(), thread = editorNotes.controller.createCommentThread(vscode.Uri.file(full), new vscode.Range(2, 0, 2, 0), []);
-    await vscode.commands.executeCommand('codeFlow.saveNote', { thread, text: 'from the editor' });
+    await vscode.commands.executeCommand('clarimap.saveNote', { thread, text: 'from the editor' });
     const note = await until('the note', () => session.notes.all.find((one) => one.body === 'from the editor'));
     assert.equal(note.line, 3);
     const comment = () => editorNotes.threads.get(note.id)?.comments[0];
-    await vscode.commands.executeCommand('codeFlow.editNote', comment());
+    await vscode.commands.executeCommand('clarimap.editNote', comment());
     assert.equal(comment().mode, vscode.CommentMode.Editing);
-    await vscode.commands.executeCommand('codeFlow.keepNote', { ...comment(), body: 'changed' });
+    await vscode.commands.executeCommand('clarimap.keepNote', { ...comment(), body: 'changed' });
     assert.equal(session.notes.all.find((one) => one.id === note.id).body, 'changed');
-    await vscode.commands.executeCommand('codeFlow.deleteNote', comment());
+    await vscode.commands.executeCommand('clarimap.deleteNote', comment());
     assert.ok(!session.notes.all.some((one) => one.id === note.id) && !comment());
   });
   await step('all notes are copied', async () => {
@@ -156,12 +156,12 @@ exports.run = async () => {
   await step('a click on a change in the side bar opens the diagram there', async () => {
     current().panel.dispose(); await until('closed', () => !current().panel);
     session.flow = null;
-    await vscode.commands.executeCommand('codeFlow.pick', itemOf(sideBar.sections.list, 'OrderService.cancel()')[1].go);
+    await vscode.commands.executeCommand('clarimap.pick', itemOf(sideBar.sections.list, 'OrderService.cancel()')[1].go);
     await until('the diagram', () => current().panel && session.flow?.title === 'Cancel order');
   });
   await step('the button in the diagram shows and hides the side bar', async () => {
     const sent = [], { panel } = current(), post = panel.webview.postMessage.bind(panel.webview);
-    await vscode.commands.executeCommand('codeFlow.list.focus'); await until('the side bar', () => sideBar.visible); await new Promise((resolve) => setTimeout(resolve, 800)); // VS Code is still showing it: a person is slower than this
+    await vscode.commands.executeCommand('clarimap.list.focus'); await until('the side bar', () => sideBar.visible); await new Promise((resolve) => setTimeout(resolve, 800)); // VS Code is still showing it: a person is slower than this
     panel.webview.postMessage = (message) => { sent.push(message); return post(message); };
     await receive({ type: 'sideBar' }); await until('it to hide', () => !sideBar.visible);
     await until('the button to know', () => sent.some((one) => one.type === 'sideBar' && !one.on)); await new Promise((resolve) => setTimeout(resolve, 800)); assert.ok(!sideBar.visible, 'it stays hidden');
@@ -171,12 +171,12 @@ exports.run = async () => {
   });
   await step('the right-click menu works from the lists and the diagram', async () => {
     const [id] = itemOf(sideBar.sections.list, 'OrderService.cancel()'), key = 'app\\services\\orderservice::cancel';
-    await vscode.commands.executeCommand('codeFlow.menuTick', id); assert.ok(session.isTicked({ key }));
-    await vscode.commands.executeCommand('codeFlow.menuTick', { target: { card: 'app\\services\\orderservice', key } }); assert.ok(!session.isTicked({ key }));
+    await vscode.commands.executeCommand('clarimap.menuTick', id); assert.ok(session.isTicked({ key }));
+    await vscode.commands.executeCommand('clarimap.menuTick', { target: { card: 'app\\services\\orderservice', key } }); assert.ok(!session.isTicked({ key }));
     let copied; current().copy = async (text) => { copied = text; };
-    await vscode.commands.executeCommand('codeFlow.menuPath', id); assert.equal(copied, SERVICE);
-    await vscode.commands.executeCommand('codeFlow.menuOpen', id); assert.match(vscode.window.activeTextEditor.document.fileName, /OrderService\.php$/);
-    await vscode.commands.executeCommand('codeFlow.menuFlow', id); await until('its flow', () => session.flow?.title === 'OrderService.cancel()');
+    await vscode.commands.executeCommand('clarimap.menuPath', id); assert.equal(copied, SERVICE);
+    await vscode.commands.executeCommand('clarimap.menuOpen', id); assert.match(vscode.window.activeTextEditor.document.fileName, /OrderService\.php$/);
+    await vscode.commands.executeCommand('clarimap.menuFlow', id); await until('its flow', () => session.flow?.title === 'OrderService.cancel()');
   });
   await step('the chosen drawing is remembered', async () => {
     const saved = () => session.ticks.store.get('style', 'cards');
@@ -185,14 +185,14 @@ exports.run = async () => {
     await receive({ type: 'style', style: 'cards' });
   });
   await step('own colors are saved, and nonsense is left out', async () => {
-    const config = () => vscode.workspace.getConfiguration('codeFlow').get('colors');
+    const config = () => vscode.workspace.getConfiguration('clarimap').get('colors');
     await receive({ type: 'colors', colors: { dark: { ground: '#101010', ink: 'url(x)', nothing: '#111111' }, light: 5 } });
     assert.deepEqual(JSON.parse(JSON.stringify(config())), { dark: { ground: '#101010' }, light: {} });
     await receive({ type: 'colors', colors: {} });
   });
   await step('delete all asks, and deletes what was chosen', async () => {
     await receive({ type: 'tick', file: file('docs/orders.yaml'), version: session.turn, on: true });
-    const answer = (what) => { current().choice = async (...question) => { asked.push(question.join(' ')); return what; }; return vscode.commands.executeCommand('codeFlow.deleteAll'); };
+    const answer = (what) => { current().choice = async (...question) => { asked.push(question.join(' ')); return what; }; return vscode.commands.executeCommand('clarimap.deleteAll'); };
     await answer(undefined); assert.ok(session.notes.all.length && session.ticks.all.size); assert.match(asked.at(-1), /1 note and \d+ ticks?\. .*Delete both Delete notes Delete ticks/);
     await answer('Delete notes'); assert.ok(!session.notes.all.length && session.ticks.all.size);
     await answer('Delete ticks'); assert.equal(session.ticks.all.size, 0); assert.deepEqual(session.ticks.store.get('ticks'), []);
@@ -204,11 +204,11 @@ exports.run = async () => {
     await vscode.commands.executeCommand('workbench.action.closeSidebar'); await until('it to hide', () => !sideBar.visible);
     current().rest(50); await until('the memory to be free', () => !session.model);
     assert.equal(session.memory().files, 0);
-    await wait(500); await vscode.commands.executeCommand('codeFlow.list.focus');
+    await wait(500); await vscode.commands.executeCommand('clarimap.list.focus');
     await until('the project to be read again', () => session.model && sideBar.sections.list.top.length);
   });
   await step('a folder can be drawn with the panel closed', async () => {
-    await vscode.commands.executeCommand('codeFlow.showPlace', vscode.Uri.file(path.join(root, 'app', 'Models')));
+    await vscode.commands.executeCommand('clarimap.showPlace', vscode.Uri.file(path.join(root, 'app', 'Models')));
     await until('the folder', () => current()?.session.flow?.id === 'folder app/Models');
   });
 
@@ -228,12 +228,12 @@ exports.run = async () => {
   await step('a file of a commit opens as it was then', async () => {
     await receive({ type: 'open', file: file(SERVICE), version: session.turn });
     const { document } = vscode.window.activeTextEditor;
-    assert.equal(document.uri.scheme, 'code-flow-commit');
+    assert.equal(document.uri.scheme, 'clarimap-commit');
     assert.equal(document.languageId, 'php');
     assert.ok(document.getText().includes('class OrderService') && !document.getText().includes('newer than the commit'));
     await receive({ type: 'compare', file: file(SERVICE), version: session.turn });
     const input = await until('the diff', () => { const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input; return tab instanceof vscode.TabInputTextDiff && tab; });
-    assert.deepEqual([input.original.scheme, input.modified.scheme], ['code-flow-before', 'code-flow-commit']);
+    assert.deepEqual([input.original.scheme, input.modified.scheme], ['clarimap-before', 'clarimap-commit']);
   });
   await step('a file that is still the same opens from disk', async () => {
     await receive({ type: 'open', file: file('docs/orders.yaml'), version: session.turn });
@@ -242,13 +242,13 @@ exports.run = async () => {
   await step('a note on a commit shows on its file, and opens it later', async () => {
     await receive({ type: 'note', file: file(SERVICE), version: session.turn, side: 'new', line: 4, body: 'then' });
     const note = session.notes.all.at(-1);
-    assert.equal(current().editorNotes.threads.get(note.id)?.uri.scheme, 'code-flow-commit');
+    assert.equal(current().editorNotes.threads.get(note.id)?.uri.scheme, 'clarimap-commit');
     await receive({ type: 'from', id: 'now' });
     await until('now', () => session.model && !session.versions.to);
     assert.ok(!current().editorNotes.threads.has(note.id));
     await receive({ type: 'open', note: note.id });
     const editor = vscode.window.activeTextEditor;
-    assert.equal(editor.document.uri.scheme, 'code-flow-commit'); assert.equal(editor.selection.start.line, 3);
+    assert.equal(editor.document.uri.scheme, 'clarimap-commit'); assert.equal(editor.selection.start.line, 3);
     session.changeNote(note.id);
   });
   await step('a branch is picked in two steps', async () => {
@@ -263,12 +263,12 @@ exports.run = async () => {
     assert.equal(session.turn, turn);
     await receive({ type: 'from', id: 'now' }); await until('now', () => !session.versions.to);
   });
-  if (process.env.CODE_FLOW_HOLD) { // for pictures: stay open until the file is there
+  if (process.env.CLARIMAP_HOLD) { // for pictures: stay open until the file is there
     const { after } = require('../shop');
     for (const [name, text] of Object.entries(after)) { const one = path.join(root, name); if (text === null) fs.rmSync(one, { force: true }); else fs.writeFileSync(one, text); }
-    for (const name of ['workbench.action.files.revert', 'workbench.action.closeAllEditors', 'workbench.action.closePanel', 'workbench.action.closeAuxiliaryBar', 'notifications.clearAll', 'codeFlow.show']) await vscode.commands.executeCommand(name);
-    fs.writeFileSync(`${process.env.CODE_FLOW_HOLD}.ready`, '');
-    await until('the pictures', () => fs.existsSync(process.env.CODE_FLOW_HOLD));
+    for (const name of ['workbench.action.files.revert', 'workbench.action.closeAllEditors', 'workbench.action.closePanel', 'workbench.action.closeAuxiliaryBar', 'notifications.clearAll', 'clarimap.show']) await vscode.commands.executeCommand(name);
+    fs.writeFileSync(`${process.env.CLARIMAP_HOLD}.ready`, '');
+    await until('the pictures', () => fs.existsSync(process.env.CLARIMAP_HOLD));
   }
   if (lines.some((line) => line.startsWith('FAIL'))) throw new Error('see the result');
 };

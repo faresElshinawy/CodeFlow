@@ -44,7 +44,7 @@ class Session {
   }
 
   /**
-   * What Code Flow keeps in memory, in bytes. The compressed parts are exact. What the facts need is measured on real projects:
+   * What Clarimap keeps in memory, in bytes. The compressed parts are exact. What the facts need is measured on real projects:
    * about 2.7 times their length. VS Code runs all extensions in one process, so only that whole process is known exactly.
    */
   memory() {

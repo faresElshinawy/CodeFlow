@@ -11,7 +11,7 @@ const { NOW, resolve } = require('./compare');
 const { pickCommit, pickBranch } = require('./pick');
 
 const REST = 10 * 60 * 1000;
-const OLD = 'code-flow-before', THEN = 'code-flow-commit'; // files before a change, and as they are in a commit
+const OLD = 'clarimap-before', THEN = 'clarimap-commit'; // files before a change, and as they are in a commit
 const texts = new Map(); // what these files hold, by address
 /** An address for a text that is not on disk. The text is part of it, so an open editor never shows another one. */
 function keep(scheme, file, text) {
@@ -20,7 +20,7 @@ function keep(scheme, file, text) {
   if (texts.size > 300) texts.delete(texts.keys().next().value);
   return uri;
 }
-const textOf = (uri) => texts.get(uri.toString()) ?? 'This version is not in memory any more. Open it again from Code Flow.';
+const textOf = (uri) => texts.get(uri.toString()) ?? 'This version is not in memory any more. Open it again from Clarimap.';
 
 async function gitApi() {
   const git = vscode.extensions.getExtension('vscode.git');
@@ -33,7 +33,7 @@ function page(webview, folder) {
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Code Flow</title><link rel="stylesheet" href="${file('style.css')}"></head>
+<title>Clarimap</title><link rel="stylesheet" href="${file('style.css')}"></head>
 <body><div id="app"></div>
 <script nonce="${nonce}" src="${file('draw.js')}"></script>
 <script nonce="${nonce}" src="${file('app.js')}"></script></body></html>`;
@@ -49,14 +49,14 @@ function cleanColors(colors) {
 async function openProject(context, folder, sideBar) {
   const root = folder.uri.fsPath, watched = [];
   const git = await gitApi().catch(() => null);
-  const php = vscode.workspace.getConfiguration('codeFlow').get('phpPath') || 'php';
+  const php = vscode.workspace.getConfiguration('clarimap').get('phpPath') || 'php';
   // Ticks and notes stay in VS Code's own storage for this workspace, apart for each folder.
   const saved = (key) => `${key} ${root}`, store = { get: (key, otherwise) => context.workspaceState.get(saved(key), otherwise), update: (key, value) => context.workspaceState.update(saved(key), value) };
   const session = new Session(new Repository(root, git?.git.path), php, (message) => { sideBar.hear(message); project.panel?.webview.postMessage(message); }, store);
 
   /** Always the same column beside the diagram, so that opening files does not split the window again and again. */
   const beside = () => (!project.panel ? vscode.ViewColumn.Active : project.panel.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One);
-  const excluded = () => { const own = vscode.workspace.getConfiguration('codeFlow', folder.uri).get('exclude'); return Array.isArray(own) ? own.filter((one) => typeof one === 'string' && one.trim()) : []; };
+  const excluded = () => { const own = vscode.workspace.getConfiguration('clarimap', folder.uri).get('exclude'); return Array.isArray(own) ? own.filter((one) => typeof one === 'string' && one.trim()) : []; };
   session.index.exclude = excluded();
   const uri = (file) => vscode.Uri.joinPath(folder.uri, file);
   const before = (change) => keep(OLD, change.oldPath, change.oldText ?? '');
@@ -110,7 +110,7 @@ async function openProject(context, folder, sideBar) {
     if (!file || !repository) return;
     try {
       const no = await work({ git: repository, repository: session.repository, file, kind: session.compare.kind, confirm: project.confirm, isUnsaved: (full) => vscode.workspace.textDocuments.some((document) => document.isDirty && path.relative(document.uri.fsPath, full) === '') });
-      if (no) vscode.window.showWarningMessage(`Code Flow: ${no}`);
+      if (no) vscode.window.showWarningMessage(`Clarimap: ${no}`);
     } catch (error) { vscode.window.showErrorMessage(`Git refused: ${error.stderr || error.message}`); }
     return session.refresh(0);
   };
@@ -120,7 +120,7 @@ async function openProject(context, folder, sideBar) {
     if (message.type === 'free') return session.free();
     if (message.type === 'style') return ['cards', 'flowchart', 'sequence'].includes(message.style) ? store.update('style', message.style) : undefined;
     if (message.type === 'ready') { project.panel?.webview.postMessage({ type: 'style', style: store.get('style', 'cards') }); project.sendColors(); project.sendSideBar(); project.panelReady(); return session.refresh(0); }
-    if (message.type === 'colors') return vscode.workspace.getConfiguration('codeFlow').update('colors', cleanColors(message.colors), vscode.ConfigurationTarget.Global);
+    if (message.type === 'colors') return vscode.workspace.getConfiguration('clarimap').update('colors', cleanColors(message.colors), vscode.ConfigurationTarget.Global);
     if (message.type === 'picked') return sideBar.select(message.id);
     if (message.type === 'sideBar') return project.showSideBar(!sideBar.visible);
     if (message.type === 'refresh') return session.refresh(0);
@@ -130,11 +130,11 @@ async function openProject(context, folder, sideBar) {
     if (message.type === 'stage') return change(stage, message);
     if (message.type === 'discard') return change(discard, message);
     if (message.type === 'copyNotes') { await project.copy(session.notes.asText()); return vscode.window.setStatusBarMessage('Notes copied', 3000); }
-    if (message.type === 'settings') return vscode.commands.executeCommand('workbench.action.openSettings', 'codeFlow.phpPath');
+    if (message.type === 'settings') return vscode.commands.executeCommand('workbench.action.openSettings', 'clarimap.phpPath');
     if (message.type === 'open' || message.type === 'compare') {
       const place = session.place(message);
       if (!place) return;
-      try { await (message.type === 'open' ? open : compare)(place); } catch (error) { vscode.window.showErrorMessage(`Code Flow could not open ${place.path}: ${error.message}`); }
+      try { await (message.type === 'open' ? open : compare)(place); } catch (error) { vscode.window.showErrorMessage(`Clarimap could not open ${place.path}: ${error.message}`); }
       return;
     }
     session.answer(message);
@@ -145,12 +145,12 @@ async function openProject(context, folder, sideBar) {
     choice: (title, detail, ...buttons) => vscode.window.showWarningMessage(title, { modal: true, detail }, ...buttons),
     copy: (text) => vscode.env.clipboard.writeText(text),
 
-    sendColors() { project.panel?.webview.postMessage({ type: 'colors', colors: cleanColors(vscode.workspace.getConfiguration('codeFlow').get('colors')) }); },
+    sendColors() { project.panel?.webview.postMessage({ type: 'colors', colors: cleanColors(vscode.workspace.getConfiguration('clarimap').get('colors')) }); },
 
     /** The button in the diagram says what it will do: show the side bar, or hide it. */
     sendSideBar() { project.panel?.webview.postMessage({ type: 'sideBar', on: sideBar.visible }); },
     async showSideBar(on) {
-      if (on) return vscode.commands.executeCommand('codeFlow.list.focus', { preserveFocus: true });
+      if (on) return vscode.commands.executeCommand('clarimap.list.focus', { preserveFocus: true });
       await vscode.commands.executeCommand('workbench.action.closeSidebar');
       await new Promise((resolve) => setTimeout(resolve, 200));
       if (sideBar.visible) await vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar'); // the user moved it to the other side
@@ -168,7 +168,7 @@ async function openProject(context, folder, sideBar) {
     async show() {
       if (project.panel) { project.panel.reveal(undefined, true); return project.opened; }
       const views = vscode.Uri.joinPath(context.extensionUri, 'view');
-      const panel = project.panel = vscode.window.createWebviewPanel('codeFlow', 'Code Flow', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [views] });
+      const panel = project.panel = vscode.window.createWebviewPanel('clarimap', 'Clarimap', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [views] });
       panel.iconPath = vscode.Uri.joinPath(views, 'icon.svg');
       project.opened = new Promise((resolve) => { project.panelReady = resolve; });
       panel.webview.onDidReceiveMessage(receive);
@@ -207,10 +207,10 @@ async function openProject(context, folder, sideBar) {
   for (const repository of git?.repositories ?? []) follow(repository);
   if (git) watched.push(git.onDidOpenRepository(follow));
   watched.push(vscode.workspace.onDidChangeConfiguration((event) => {
-    if (event.affectsConfiguration('codeFlow.colors')) project.sendColors();
-    if (!event.affectsConfiguration('codeFlow.phpPath') && !event.affectsConfiguration('codeFlow.exclude', folder.uri)) return;
+    if (event.affectsConfiguration('clarimap.colors')) project.sendColors();
+    if (!event.affectsConfiguration('clarimap.phpPath') && !event.affectsConfiguration('clarimap.exclude', folder.uri)) return;
     session.index.exclude = excluded();
-    session.index.php = vscode.workspace.getConfiguration('codeFlow').get('phpPath') || 'php';
+    session.index.php = vscode.workspace.getConfiguration('clarimap').get('phpPath') || 'php';
     refresh();
   }));
 

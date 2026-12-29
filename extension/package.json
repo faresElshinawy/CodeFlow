@@ -1,13 +1,17 @@
 {
-  "name": "code-flow",
-  "displayName": "Code Flow",
-  "description": "Draws a PHP or Laravel project as a diagram: your Git changes, or any folder, file or method, and how they work together.",
-  "version": "0.10.1",
+  "name": "code-clarimap",
+  "displayName": "Code Clarimap",
+  "description": "Your PHP and Laravel code, made clear. See how it works together as a map, flowchart or sequence, and review your Git changes on it.",
+  "version": "1.0.0",
   "publisher": "faresElshinawy",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/faresElshinawy/CodeFlow.git"
+  },
+  "homepage": "https://github.com/faresElshinawy/CodeFlow#readme",
+  "bugs": {
+    "url": "https://github.com/faresElshinawy/CodeFlow/issues"
   },
   "engines": {
     "vscode": "^1.90.0"
@@ -16,6 +20,25 @@
     "Visualization",
     "SCM Providers"
   ],
+  "keywords": [
+    "php",
+    "laravel",
+    "diagram",
+    "flowchart",
+    "sequence diagram",
+    "code review",
+    "git",
+    "diff",
+    "code map",
+    "architecture",
+    "routes",
+    "dependencies",
+    "visualization"
+  ],
+  "galleryBanner": {
+    "color": "#181a1b",
+    "theme": "dark"
+  },
   "main": "./extension.js",
   "activationEvents": [],
   "extensionDependencies": [
@@ -24,7 +47,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "Code Flow starts PHP and Git to read the project."
+      "description": "Clarimap starts PHP and Git to read the project."
     },
     "virtualWorkspaces": false
   },
@@ -32,39 +55,39 @@
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "codeFlow",
-          "title": "Code Flow",
+          "id": "clarimap",
+          "title": "Clarimap",
           "icon": "view/icon.svg"
         }
       ]
     },
     "views": {
-      "codeFlow": [
+      "clarimap": [
         {
-          "id": "codeFlow.list",
+          "id": "clarimap.list",
           "name": "Changed features",
           "icon": "view/icon.svg"
         },
         {
-          "id": "codeFlow.shared",
+          "id": "clarimap.shared",
           "name": "Shared code",
           "icon": "view/icon.svg",
           "visibility": "collapsed"
         },
         {
-          "id": "codeFlow.other",
+          "id": "clarimap.other",
           "name": "Other changes",
           "icon": "view/icon.svg",
           "visibility": "collapsed"
         },
         {
-          "id": "codeFlow.files",
+          "id": "clarimap.files",
           "name": "All changed files",
           "icon": "view/icon.svg",
           "visibility": "collapsed"
         },
         {
-          "id": "codeFlow.notes",
+          "id": "clarimap.notes",
           "name": "Notes",
           "icon": "view/icon.svg",
           "visibility": "collapsed"
@@ -73,375 +96,375 @@
     },
     "viewsWelcome": [
       {
-        "view": "codeFlow.list",
-        "when": "codeFlow.state == noFolder",
+        "view": "clarimap.list",
+        "when": "clarimap.state == noFolder",
         "contents": "Open a Laravel project to see its changes.\n[Open Folder](command:vscode.openFolder)"
       },
       {
-        "view": "codeFlow.list",
-        "when": "codeFlow.state == noGit",
-        "contents": "This folder has no Git, so there are no changes to show.\n[Draw a folder or file](command:codeFlow.choose)"
+        "view": "clarimap.list",
+        "when": "clarimap.state == noGit",
+        "contents": "This folder has no Git, so there are no changes to show.\n[Draw a folder or file](command:clarimap.choose)"
       },
       {
-        "view": "codeFlow.list",
-        "when": "codeFlow.state == empty",
-        "contents": "There are no changes here.\n[Show the last commit](command:codeFlow.compareLast)\n[Pick a commit](command:codeFlow.compareCommit)\n[Compare a branch](command:codeFlow.compareBranch)\n[Draw a folder or file](command:codeFlow.choose)"
+        "view": "clarimap.list",
+        "when": "clarimap.state == empty",
+        "contents": "There are no changes here.\n[Show the last commit](command:clarimap.compareLast)\n[Pick a commit](command:clarimap.compareCommit)\n[Compare a branch](command:clarimap.compareBranch)\n[Draw a folder or file](command:clarimap.choose)"
       },
       {
-        "view": "codeFlow.list",
-        "when": "codeFlow.state == noFeatures",
+        "view": "clarimap.list",
+        "when": "clarimap.state == noFeatures",
         "contents": "No route uses the changed code. Look under Other changes and All changed files."
       },
       {
-        "view": "codeFlow.notes",
+        "view": "clarimap.notes",
         "contents": "No notes yet. Open a change and click the + or − beside a line."
       }
     ],
     "keybindings": [
       {
-        "command": "codeFlow.show",
+        "command": "clarimap.show",
         "key": "shift+alt+d"
       }
     ],
     "commands": [
       {
-        "command": "codeFlow.show",
+        "command": "clarimap.show",
         "title": "Show changes as a diagram",
-        "category": "Code Flow",
+        "category": "Clarimap",
         "icon": "$(type-hierarchy)"
       },
       {
-        "command": "codeFlow.choose",
+        "command": "clarimap.choose",
         "title": "Draw a folder or file...",
-        "category": "Code Flow",
+        "category": "Clarimap",
         "icon": "$(search)"
       },
       {
-        "command": "codeFlow.refresh",
+        "command": "clarimap.refresh",
         "title": "Refresh",
-        "category": "Code Flow",
+        "category": "Clarimap",
         "icon": "$(refresh)"
       },
       {
-        "command": "codeFlow.compareNow",
+        "command": "clarimap.compareNow",
         "title": "Compare: uncommitted changes",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.compareLast",
+        "command": "clarimap.compareLast",
         "title": "Compare: last commit and uncommitted",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.compareCommit",
+        "command": "clarimap.compareCommit",
         "title": "Compare: a commit...",
-        "category": "Code Flow",
+        "category": "Clarimap",
         "icon": "$(git-commit)"
       },
       {
-        "command": "codeFlow.compareBranch",
+        "command": "clarimap.compareBranch",
         "title": "Compare: a branch...",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.deleteAll",
+        "command": "clarimap.deleteAll",
         "title": "Delete all notes and ticks...",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.pick",
+        "command": "clarimap.pick",
         "title": "Show in the diagram",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.showPlace",
-        "title": "Code Flow: show how this works together"
+        "command": "clarimap.showPlace",
+        "title": "Clarimap: show how this works together"
       },
       {
-        "command": "codeFlow.showMethod",
-        "title": "Code Flow: show how this method works"
+        "command": "clarimap.showMethod",
+        "title": "Clarimap: show how this method works"
       },
       {
-        "command": "codeFlow.saveNote",
+        "command": "clarimap.saveNote",
         "title": "Save note",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.editNote",
+        "command": "clarimap.editNote",
         "title": "Edit",
-        "category": "Code Flow",
+        "category": "Clarimap",
         "icon": "$(edit)"
       },
       {
-        "command": "codeFlow.deleteNote",
+        "command": "clarimap.deleteNote",
         "title": "Delete",
-        "category": "Code Flow",
+        "category": "Clarimap",
         "icon": "$(trash)"
       },
       {
-        "command": "codeFlow.keepNote",
+        "command": "clarimap.keepNote",
         "title": "Save note",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.cancelNote",
+        "command": "clarimap.cancelNote",
         "title": "Cancel",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.menuOpen",
+        "command": "clarimap.menuOpen",
         "title": "Open file",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.menuDiff",
+        "command": "clarimap.menuDiff",
         "title": "Open diff",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.menuFlow",
+        "command": "clarimap.menuFlow",
         "title": "Show its flow",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.menuTick",
+        "command": "clarimap.menuTick",
         "title": "Mark as reviewed or not reviewed",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.menuPath",
+        "command": "clarimap.menuPath",
         "title": "Copy path",
-        "category": "Code Flow"
+        "category": "Clarimap"
       },
       {
-        "command": "codeFlow.menuDeleteNote",
+        "command": "clarimap.menuDeleteNote",
         "title": "Delete note",
-        "category": "Code Flow"
+        "category": "Clarimap"
       }
     ],
     "menus": {
       "view/title": [
         {
-          "command": "codeFlow.show",
-          "when": "view == codeFlow.list",
+          "command": "clarimap.show",
+          "when": "view == clarimap.list",
           "group": "navigation@1"
         },
         {
-          "command": "codeFlow.choose",
-          "when": "view == codeFlow.list",
+          "command": "clarimap.choose",
+          "when": "view == clarimap.list",
           "group": "navigation@2"
         },
         {
-          "command": "codeFlow.refresh",
-          "when": "view == codeFlow.list",
+          "command": "clarimap.refresh",
+          "when": "view == clarimap.list",
           "group": "navigation@3"
         },
         {
-          "command": "codeFlow.compareNow",
-          "when": "view == codeFlow.list",
+          "command": "clarimap.compareNow",
+          "when": "view == clarimap.list",
           "group": "1_compare@1"
         },
         {
-          "command": "codeFlow.compareLast",
-          "when": "view == codeFlow.list",
+          "command": "clarimap.compareLast",
+          "when": "view == clarimap.list",
           "group": "1_compare@2"
         },
         {
-          "command": "codeFlow.compareCommit",
-          "when": "view == codeFlow.list",
+          "command": "clarimap.compareCommit",
+          "when": "view == clarimap.list",
           "group": "1_compare@3"
         },
         {
-          "command": "codeFlow.compareBranch",
-          "when": "view == codeFlow.list",
+          "command": "clarimap.compareBranch",
+          "when": "view == clarimap.list",
           "group": "1_compare@4"
         },
         {
-          "command": "codeFlow.deleteAll",
-          "when": "view == codeFlow.list",
+          "command": "clarimap.deleteAll",
+          "when": "view == clarimap.list",
           "group": "2_delete"
         }
       ],
       "scm/title": [
         {
-          "command": "codeFlow.show",
+          "command": "clarimap.show",
           "when": "scmProvider == git",
           "group": "navigation"
         }
       ],
       "explorer/context": [
         {
-          "command": "codeFlow.showPlace",
+          "command": "clarimap.showPlace",
           "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname == .php)",
           "group": "navigation@90"
         }
       ],
       "editor/context": [
         {
-          "command": "codeFlow.showMethod",
+          "command": "clarimap.showMethod",
           "when": "resourceScheme == file && editorLangId == php",
           "group": "navigation@90"
         }
       ],
       "commandPalette": [
         {
-          "command": "codeFlow.showPlace",
+          "command": "clarimap.showPlace",
           "when": "editorLangId == php"
         },
         {
-          "command": "codeFlow.showMethod",
+          "command": "clarimap.showMethod",
           "when": "editorLangId == php"
         },
         {
-          "command": "codeFlow.pick",
+          "command": "clarimap.pick",
           "when": "false"
         },
         {
-          "command": "codeFlow.saveNote",
+          "command": "clarimap.saveNote",
           "when": "false"
         },
         {
-          "command": "codeFlow.editNote",
+          "command": "clarimap.editNote",
           "when": "false"
         },
         {
-          "command": "codeFlow.deleteNote",
+          "command": "clarimap.deleteNote",
           "when": "false"
         },
         {
-          "command": "codeFlow.keepNote",
+          "command": "clarimap.keepNote",
           "when": "false"
         },
         {
-          "command": "codeFlow.cancelNote",
+          "command": "clarimap.cancelNote",
           "when": "false"
         },
         {
-          "command": "codeFlow.menuOpen",
+          "command": "clarimap.menuOpen",
           "when": "false"
         },
         {
-          "command": "codeFlow.menuDiff",
+          "command": "clarimap.menuDiff",
           "when": "false"
         },
         {
-          "command": "codeFlow.menuFlow",
+          "command": "clarimap.menuFlow",
           "when": "false"
         },
         {
-          "command": "codeFlow.menuTick",
+          "command": "clarimap.menuTick",
           "when": "false"
         },
         {
-          "command": "codeFlow.menuPath",
+          "command": "clarimap.menuPath",
           "when": "false"
         },
         {
-          "command": "codeFlow.menuDeleteNote",
+          "command": "clarimap.menuDeleteNote",
           "when": "false"
         }
       ],
       "comments/commentThread/context": [
         {
-          "command": "codeFlow.saveNote",
-          "when": "commentController == codeFlow && commentThreadIsEmpty",
+          "command": "clarimap.saveNote",
+          "when": "commentController == clarimap && commentThreadIsEmpty",
           "group": "inline"
         }
       ],
       "comments/comment/title": [
         {
-          "command": "codeFlow.editNote",
-          "when": "commentController == codeFlow && comment == codeFlowNote",
+          "command": "clarimap.editNote",
+          "when": "commentController == clarimap && comment == clarimapNote",
           "group": "inline@1"
         },
         {
-          "command": "codeFlow.deleteNote",
-          "when": "commentController == codeFlow && comment == codeFlowNote",
+          "command": "clarimap.deleteNote",
+          "when": "commentController == clarimap && comment == clarimapNote",
           "group": "inline@2"
         }
       ],
       "comments/comment/context": [
         {
-          "command": "codeFlow.cancelNote",
-          "when": "commentController == codeFlow && comment == codeFlowNote",
+          "command": "clarimap.cancelNote",
+          "when": "commentController == clarimap && comment == clarimapNote",
           "group": "inline@1"
         },
         {
-          "command": "codeFlow.keepNote",
-          "when": "commentController == codeFlow && comment == codeFlowNote",
+          "command": "clarimap.keepNote",
+          "when": "commentController == clarimap && comment == clarimapNote",
           "group": "inline@2"
         }
       ],
       "webview/context": [
         {
-          "command": "codeFlow.menuOpen",
-          "when": "webviewId == 'codeFlow' && webviewSection == 'code' && isPlace",
+          "command": "clarimap.menuOpen",
+          "when": "webviewId == 'clarimap' && webviewSection == 'code' && isPlace",
           "group": "1_open@1"
         },
         {
-          "command": "codeFlow.menuDiff",
-          "when": "webviewId == 'codeFlow' && webviewSection == 'code' && isPlace && isChanged",
+          "command": "clarimap.menuDiff",
+          "when": "webviewId == 'clarimap' && webviewSection == 'code' && isPlace && isChanged",
           "group": "1_open@2"
         },
         {
-          "command": "codeFlow.menuFlow",
-          "when": "webviewId == 'codeFlow' && webviewSection == 'code' && hasFlow",
+          "command": "clarimap.menuFlow",
+          "when": "webviewId == 'clarimap' && webviewSection == 'code' && hasFlow",
           "group": "1_open@3"
         },
         {
-          "command": "codeFlow.menuTick",
-          "when": "webviewId == 'codeFlow' && webviewSection == 'code' && isChanged",
+          "command": "clarimap.menuTick",
+          "when": "webviewId == 'clarimap' && webviewSection == 'code' && isChanged",
           "group": "2_review@1"
         },
         {
-          "command": "codeFlow.menuPath",
-          "when": "webviewId == 'codeFlow' && webviewSection == 'code' && isPlace",
+          "command": "clarimap.menuPath",
+          "when": "webviewId == 'clarimap' && webviewSection == 'code' && isPlace",
           "group": "3_copy@1"
         }
       ],
       "view/item/context": [
         {
-          "command": "codeFlow.menuOpen",
-          "when": "view =~ /^codeFlow\\./ && viewItem == change",
+          "command": "clarimap.menuOpen",
+          "when": "view =~ /^clarimap\\./ && viewItem == change",
           "group": "1_open@1"
         },
         {
-          "command": "codeFlow.menuDiff",
-          "when": "view =~ /^codeFlow\\./ && viewItem == change",
+          "command": "clarimap.menuDiff",
+          "when": "view =~ /^clarimap\\./ && viewItem == change",
           "group": "1_open@2"
         },
         {
-          "command": "codeFlow.menuFlow",
-          "when": "view =~ /^codeFlow\\./ && viewItem == change",
+          "command": "clarimap.menuFlow",
+          "when": "view =~ /^clarimap\\./ && viewItem == change",
           "group": "1_open@3"
         },
         {
-          "command": "codeFlow.menuTick",
-          "when": "view =~ /^codeFlow\\./ && viewItem == change",
+          "command": "clarimap.menuTick",
+          "when": "view =~ /^clarimap\\./ && viewItem == change",
           "group": "2_review@1"
         },
         {
-          "command": "codeFlow.menuPath",
-          "when": "view =~ /^codeFlow\\./ && viewItem == change",
+          "command": "clarimap.menuPath",
+          "when": "view =~ /^clarimap\\./ && viewItem == change",
           "group": "3_copy@1"
         },
         {
-          "command": "codeFlow.menuDeleteNote",
-          "when": "view == codeFlow.notes && viewItem == note",
+          "command": "clarimap.menuDeleteNote",
+          "when": "view == clarimap.notes && viewItem == note",
           "group": "1_note"
         }
       ]
     },
     "configuration": {
-      "title": "Code Flow",
+      "title": "Clarimap",
       "properties": {
-        "codeFlow.phpPath": {
+        "clarimap.phpPath": {
           "type": "string",
           "default": "",
           "scope": "machine",
           "markdownDescription": "The PHP program that reads your code, version 8.1 or newer. Empty: `php` from your PATH. Can only be set in your user settings."
         },
-        "codeFlow.colors": {
+        "clarimap.colors": {
           "type": "object",
           "default": {},
           "scope": "application",
@@ -614,7 +637,7 @@
           },
           "markdownDescription": "Your own colors, for dark and light themes. Easier to change with the **Colors** button at the top of the diagram."
         },
-        "codeFlow.exclude": {
+        "clarimap.exclude": {
           "type": "array",
           "items": {
             "type": "string"

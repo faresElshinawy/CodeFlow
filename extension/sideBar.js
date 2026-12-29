@@ -14,7 +14,7 @@ class Section {
     this.about = about;
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
-    this.view = vscode.window.createTreeView(id, { treeDataProvider: this, showCollapseAll: id === 'codeFlow.list' });
+    this.view = vscode.window.createTreeView(id, { treeDataProvider: this, showCollapseAll: id === 'clarimap.list' });
     this.show([]);
   }
 
@@ -37,7 +37,7 @@ class Section {
       id, description, tooltip: tooltip ?? label, accessibilityInformation: { label: spoken ?? [label, description].filter(Boolean).join(', ') },
       iconPath: icon && new vscode.ThemeIcon(icon, color && new vscode.ThemeColor(color)),
       contextValue: this.items.get(id)?.menu ? `${this.items.get(id).menu.kind}` : undefined,
-      ...(go && { command: { command: 'codeFlow.pick', title: 'Show in the diagram', arguments: [go] } }),
+      ...(go && { command: { command: 'clarimap.pick', title: 'Show in the diagram', arguments: [go] } }),
     });
   }
 
@@ -53,11 +53,11 @@ class Section {
 class SideBar {
   constructor() {
     this.sections = {
-      list: new Section('codeFlow.list'),
-      shared: new Section('codeFlow.shared', 'Changed code that more than three features use.'),
-      other: new Section('codeFlow.other', 'Changed code that no route reaches.'),
-      files: new Section('codeFlow.files'),
-      notes: new Section('codeFlow.notes'),
+      list: new Section('clarimap.list'),
+      shared: new Section('clarimap.shared', 'Changed code that more than three features use.'),
+      other: new Section('clarimap.other', 'Changed code that no route reaches.'),
+      files: new Section('clarimap.files'),
+      notes: new Section('clarimap.notes'),
     };
     this.clear();
   }
@@ -69,7 +69,7 @@ class SideBar {
   clear() { this.list = null; this.review = null; for (const section of this.all) section.show([]); this.sections.list.view.badge = undefined; }
 
   /** What to say when the list is empty. */
-  state(name) { vscode.commands.executeCommand('setContext', 'codeFlow.state', name); }
+  state(name) { vscode.commands.executeCommand('setContext', 'clarimap.state', name); }
 
   /** Listens to the same messages as the diagram. */
   hear(message) {

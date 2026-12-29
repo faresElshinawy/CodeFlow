@@ -21,7 +21,7 @@ function activate(context) {
     return made;
   };
 
-  const need = async (uri) => (await project(uri)) ?? void vscode.window.showInformationMessage('Open a project folder first, then use Code Flow.');
+  const need = async (uri) => (await project(uri)) ?? void vscode.window.showInformationMessage('Open a project folder first, then use Clarimap.');
 
   /** Draws a place in the project, once the project was read. */
   const draw = async (uri, line) => {
@@ -31,7 +31,7 @@ function activate(context) {
     await Promise.all([found.show(), found.session.ready]);
     const place = path.relative(found.root, uri.fsPath).split(path.sep).join('/'), id = found.session.explorer.find(place, line);
     if (id) return found.go({ id });
-    vscode.window.showInformationMessage(`Code Flow has nothing to draw for ${place || 'the project folder'}. It knows the PHP files in the folders of composer.json, and the routes.`);
+    vscode.window.showInformationMessage(`Clarimap has nothing to draw for ${place || 'the project folder'}. It knows the PHP files in the folders of composer.json, and the routes.`);
   };
 
   const deleteAll = async () => {
@@ -48,7 +48,7 @@ function activate(context) {
   const act = (work) => async (what) => { const target = typeof what === 'string' ? sideBar.menuOf(what) : what?.target, found = target && await need(); if (found) return work(found, target); };
   const editor = () => vscode.window.activeTextEditor;
   const commands = {
-    show: async () => { const found = await need(); if (found) { await vscode.commands.executeCommand('codeFlow.list.focus', { preserveFocus: true }); await found.show(); found.panel?.reveal(); } },
+    show: async () => { const found = await need(); if (found) { await vscode.commands.executeCommand('clarimap.list.focus', { preserveFocus: true }); await found.show(); found.panel?.reveal(); } },
     showPlace: (uri) => draw(uri ?? editor()?.document.uri),
     showMethod: () => draw(editor()?.document.uri, (editor()?.selection.active.line ?? 0) + 1),
     choose: async () => { const found = await need(); if (found) await choose(found); },
@@ -75,7 +75,7 @@ function activate(context) {
   context.subscriptions.push(
     sideBar, sideBar.onDidChangeVisibility(look), { dispose: close },
     vscode.workspace.onDidChangeWorkspaceFolders(() => { if (current && !vscode.workspace.workspaceFolders?.some((one) => one.uri.fsPath === current.root)) close(); look(); }),
-    ...Object.entries(commands).map(([name, work]) => vscode.commands.registerCommand(`codeFlow.${name}`, work)),
+    ...Object.entries(commands).map(([name, work]) => vscode.commands.registerCommand(`clarimap.${name}`, work)),
     // Files as they were: before a change, or in a commit.
     ...[OLD, THEN].map((scheme) => vscode.workspace.registerTextDocumentContentProvider(scheme, { provideTextDocumentContent: textOf })),
   );
