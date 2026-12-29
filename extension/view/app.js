@@ -100,7 +100,7 @@
   new MutationObserver(() => applyColors()).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
   // ---------- from change to change ----------
-  const nameOf = (card) => (card.whole ? card.name : `${card.name}.${card.method}`);
+  const nameOf = (card) => (card.whole || card.type === 'script' ? card.name : `${card.name}.${card.method}`);
   const nextFeature = () => { const all = view.list.groups.flatMap((group) => group.features), at = all.findIndex(({ id }) => id === view.pick); return at >= 0 ? all[at + 1] : null; };
   /** Shows a change, and marks it in the diagram behind the popup. */
   const visit = (id) => {
@@ -240,7 +240,7 @@
   const empty = () => {
     $('#title').textContent = ''; $('#route').textContent = '';
     mode(true); titleRow(); $('#changes').hidden = true;
-    $('#page').replaceChildren(el('div', { class: 'empty' }, el('b', {}, 'No changes'), view.list.from === 'HEAD' ? 'There is nothing uncommitted. Choose "Last commit and uncommitted" at the top to see your latest commit.' : 'There is nothing to compare here.', view.list.tests > 0 && ` ${view.list.tests} changed test files are not shown.`));
+    $('#page').replaceChildren(el('div', { class: 'empty' }, el('b', {}, view.list.hasGit === false ? 'No Git here' : 'No changes'), view.list.hasGit === false ? 'This folder has no Git, so there are no changes to show. You can still draw any folder, file or method.' : view.list.from === 'HEAD' ? 'There is nothing uncommitted. Choose "Last commit and uncommitted" at the top to see your latest commit.' : 'There is nothing to compare here.', view.list.tests > 0 && ` ${view.list.tests} changed test files are not shown.`));
   };
 
   /** Which card, row or label has the focus, so that it has it again after drawing. */

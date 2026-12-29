@@ -20,6 +20,8 @@ const FRAMEWORK = {
   rule: /^Illuminate\\Contracts\\Validation\\/,
   job: /^Illuminate\\(Contracts\\Queue\\ShouldQueue|Foundation\\Bus\\Dispatchable)$/,
 };
+const { Paths } = require('./files');
+const SCRIPT = '(script)'; // the name of the code outside functions
 const RULE_METHODS = ['validate', 'passes', '__invoke'];
 
 class Linker {
@@ -27,7 +29,7 @@ class Linker {
   constructor(files) {
     this.files = files;
     this.classes = new Map(); this.functions = new Map(); this.bindings = new Map(); this.observers = new Map(); this.listeners = new Map();
-    this.methodNames = new Set(); this.known = new Map(); this.stepsOf = new Map();
+    this.methodNames = new Set(); this.known = new Map(); this.stepsOf = new Map(); this.paths = new Paths(files.keys());
     const add = (map, key, value) => { const list = map.get(key.toLowerCase()) ?? []; if (!list.includes(value)) list.push(value); map.set(key.toLowerCase(), list); };
 
     for (const [file, { facts }] of files) {
@@ -36,10 +38,10 @@ class Linker {
         this.classes.set(found.name.toLowerCase(), { ...found, file, methods });
         for (const name of methods.keys()) this.methodNames.add(name);
       }
-      if (facts?.functions.length) {
-        const name = `functions in ${file}`, methods = new Map(facts.functions.map((method) => [method.name.toLowerCase(), method]));
+      if (facts?.functions.length || facts?.script) {
+        const name = `functions in ${file}`, methods = new Map([...facts.functions, ...(facts.script && !facts.routes.length ? [facts.script] : [])].map((method) => [method.name.toLowerCase(), method]));
         this.classes.set(name.toLowerCase(), { name, kind: 'functions', file, line: 1, parent: null, interfaces: [], traits: [], properties: {}, methods });
-        for (const method of methods.keys()) this.functions.set(method, `${name.toLowerCase()}::${method}`);
+        for (const method of methods.keys()) if (method !== SCRIPT) this.functions.set(method, `${name.toLowerCase()}::${method}`);
       }
       for (const [from, to] of facts?.bindings ?? []) this.bindings.set(from.toLowerCase(), to);
       for (const [model, observer] of facts?.observers ?? []) if (observer) add(this.observers, model, observer);
@@ -89,6 +91,9 @@ class Linker {
     }
     return this.known.get(id);
   }
+
+  /** Is every parent of the class in the project, apart from Laravel's own controller? Else a method may come from a package. */
+  ownsAll(name) { const found = this.class(name); return Boolean(found) && [found.parent, ...found.traits].every((next) => !next || /^Illuminate\\/.test(next) || this.ownsAll(next)); }
 
   relation(model, name) { const key = this.find(model, name); return key && this.method(key).method.relation; }
 
@@ -161,6 +166,7 @@ class Linker {
 
     for (const [kind, ...rest] of found.method.steps) {
       if (kind === 'func') push('calls', this.functions.get(rest[0].toLowerCase()), rest[1]);
+      else if (kind === 'include') push('includes', this.script(this.paths.find(found.file, rest[0])), rest[1]);
       else if (kind === 'send') send(this.typeOf(rest[0], self), rest[1], rest[2]);
       else if (kind === 'new') {
         const [name, line] = [this.typeOf(['class', rest[0]], self), rest[1]];
@@ -198,6 +204,15 @@ class Linker {
 
   *keys() { for (const [name, { methods }] of this.classes) for (const method of methods.keys()) yield `${name}::${method}`; }
 
+  /** The key of the code outside functions in a file, if it has any. */
+  script(file) { const key = file && `functions in ${file.toLowerCase()}::${SCRIPT}`; return key && this.method(key) ? key : null; }
+
+  /** All include and require lines, also of files that only hold classes or functions: [{ from, to, line }]. */
+  includes() {
+    return (this.included ??= [...this.files].flatMap(([from, { facts }]) => [facts?.script, ...(facts?.functions ?? []), ...(facts?.classes ?? []).flatMap((found) => found.methods)]
+      .flatMap((method) => (method?.steps ?? []).filter(([kind]) => kind === 'include').map(([, written, line]) => ({ from, to: this.paths.find(from, written), line }))).filter(({ to }) => to)));
+  }
+
   /** The keys a step leads to. */
   static targets(step) { return step.kind === 'saves' ? step.observers : [step.to]; }
 
@@ -219,4 +234,7 @@ class Linker {
   }
 }
 
-module.exports = { Linker };
+/** "cancel()", or "whole script" for code outside functions. */
+const callName = (name) => (name === SCRIPT ? 'whole script' : `${name}()`);
+
+module.exports = { Linker, SCRIPT, callName };

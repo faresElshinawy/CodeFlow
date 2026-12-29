@@ -3,12 +3,15 @@
 
 const { count, diffRows } = require('./diff');
 const { shortName } = require('./features');
+const { callName, SCRIPT } = require('./linker');
 
 const MANY_FILES = 15; // from here on, a folder shows its subfolders as blocks
 const MANY_LOOSE = 6; // more files than this beside the blocks get a block of their own
 const MAX_CARDS = 28, MAX_SIDE = 7, MAX_ROWS = 30, MAX_LINES = 40, MAX_IN_COLUMN = 7, MAX_LINKS = 32;
 const LOOSE = 'loose files';
-const folderOf = (file) => file.slice(0, file.lastIndexOf('/'));
+const ROOT = '.'; // the project folder itself
+const folderOf = (file) => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : ROOT);
+const isIn = (file, folder) => folder === ROOT || file.startsWith(`${folder}/`);
 const bare = (file) => file.split('/').at(-1).replace(/\.php$/, '');
 
 /** Links between files: Map("from|to" -> { from, to, kinds, at }). Naming a class is a weaker link than using it. */
@@ -36,6 +39,8 @@ function fileLinks(linker) {
       if (target && linker.files.get(found.file).facts.mentions[target.name]) add(found.file, target.file, 'receives', linker.files.get(found.file).facts.mentions[target.name]);
     }
   }
+  for (const { from, to, line: number } of linker.includes()) add(from, to, 'includes', number);
+  for (const [from, { facts }] of linker.files) for (const load of facts?.includes ?? []) { const to = linker.paths.find(from, load.file); if (to && linker.files.get(to).facts?.routes.length) add(from, to, 'loads the routes of', load.line); }
   for (const [file, { facts }] of linker.files) for (const [name, number] of Object.entries(facts?.mentions ?? {})) {
     const to = linker.class(name)?.file;
     if (to && !links.has(`${file}|${to}`)) add(file, to, 'names', number);
@@ -117,17 +122,19 @@ class Explorer {
   /** Folders and files to choose from. */
   places() {
     const files = [...this.linker.files.keys()], folders = new Set();
-    for (const file of files) for (let folder = folderOf(file); folder.includes('/') || folder; folder = folder.includes('/') ? folderOf(folder) : '') folders.add(folder);
+    for (const file of files) for (let folder = folderOf(file); !folders.has(folder); folder = folderOf(folder)) folders.add(folder);
     return { folders: [...folders].sort(), files: files.sort() };
   }
 
   /** The id for a place in the project: the method on that line, or else the file or folder. */
   find(place, line) {
     const entry = this.linker.files.get(place);
-    if (!entry) return [...this.linker.files.keys()].some((file) => file.startsWith(`${place}/`)) ? `folder ${place}` : null;
+    if (!entry) return this.linker.files.size && [...this.linker.files.keys()].some((file) => isIn(file, place || ROOT)) ? `folder ${place || ROOT}` : null;
     if (line) for (const found of [...(entry.facts?.classes ?? []), { name: `functions in ${place}`, methods: entry.facts?.functions ?? [] }]) {
       for (const method of found.methods) if (method.line <= line && line <= method.end) return `method ${this.linker.find(found.name, method.name) ?? `${found.name}::${method.name}`.toLowerCase()}`;
     }
+    const script = line && !(entry.facts?.classes ?? []).some((found) => found.line <= line && line <= found.end) && this.linker.script(place);
+    if (script) return `method ${script}`;
     return `file ${place}`;
   }
 
@@ -143,18 +150,18 @@ class Explorer {
     const feature = this.model.features.get(key);
     if (feature) return { ...this.builder.build(feature), id };
     const { class: owner, method, file } = this.linker.method(key), users = this.linker.users().get(key) ?? [];
-    const title = owner.kind === 'functions' ? `${method.name}()` : `${shortName(owner.name)}.${method.name}()`;
+    const title = method.name === SCRIPT ? file.split('/').at(-1) : owner.kind === 'functions' ? `${method.name}()` : `${shortName(owner.name)}.${method.name}()`;
     return { ...this.builder.build({ id, key, title, subtitle: `${file}:${method.line}${users.length ? '' : '. No use of it was found.'}` }), id };
   }
 
   /** A card for a whole file. Its popup lists the methods. */
   card(file, more) {
     const { facts } = this.linker.files.get(file), main = facts?.classes[0], fileId = this.model.files.findIndex((one) => one.path === file), change = this.model.files[fileId];
-    const methods = [...(facts?.classes ?? []).flatMap((found) => found.methods.map((method) => [found.name, method])), ...(facts?.functions ?? []).map((method) => [`functions in ${file}`, method])]
-      .map(([owner, method]) => { const key = `${owner.toLowerCase()}::${method.name.toLowerCase()}`; return { id: `method ${key}`, name: `${method.name}()`, state: this.model.changed.get(key)?.state }; });
+    const methods = [...(facts?.classes ?? []).flatMap((found) => found.methods.map((method) => [found.name, method])), ...[...(facts?.functions ?? []), ...(this.linker.script(file) ? [facts.script] : [])].map((method) => [`functions in ${file}`, method])]
+      .map(([owner, method]) => { const key = `${owner.toLowerCase()}::${method.name.toLowerCase()}`; return { id: `method ${key}`, name: callName(method.name), state: this.model.changed.get(key)?.state }; });
     const kinds = { interface: 'Interface', trait: 'Trait', enum: 'Enum' };
     return {
-      whole: true, flow: `file ${file}`, type: file.startsWith('routes/') ? 'route' : main ? this.builder.type(this.linker.class(main.name)) : 'helper', ...(kinds[main?.kind] && { label: kinds[main.kind] }),
+      whole: true, flow: `file ${file}`, type: facts?.routes.length ? 'route' : this.linker.script(file) && !main ? 'script' : main ? this.builder.type(this.linker.class(main.name)) : 'helper', ...(kinds[main?.kind] && { label: kinds[main.kind] }),
       name: main ? shortName(main.name) : bare(file), method: methods.length === 1 ? '1 method' : `${methods.length} methods`, methods, file, line: main?.line ?? 1, fileId, unknown: 0,
       ...(change && { state: change.state, ...count(change.rows ??= diffRows(change.oldText ?? '', change.newText ?? '')) }), ...more,
     };
@@ -188,10 +195,10 @@ class Explorer {
   }
 
   folder(id, folder, names, direct = false) {
-    const files = [...this.linker.files.keys()].filter((file) => (direct ? folderOf(file) === folder : file.startsWith(`${folder}/`)));
+    const files = [...this.linker.files.keys()].filter((file) => (direct ? folderOf(file) === folder : isIn(file, folder)));
     if (!files.length) return null;
     // Files of a subfolder stand together in one block, unless the folder is small.
-    const inside = (file) => { const rest = file.slice(folder.length + 1); return rest.includes('/') ? `${folder}/${rest.split('/')[0]}` : null; };
+    const start = folder === ROOT ? '' : `${folder}/`, inside = (file) => { const rest = file.slice(start.length); return rest.includes('/') ? start + rest.split('/')[0] : null; };
     const blocks = !direct && files.length > MANY_FILES && files.some(inside), loose = blocks && files.filter((file) => !inside(file)).length > MANY_LOOSE;
     const node = (file) => (blocks && inside(file)) || (loose ? LOOSE : file);
     const nodes = new Map();
@@ -234,8 +241,8 @@ class Explorer {
     const drawn = layout(shown, strongest);
     const rest = all.length - shown.length;
     return {
-      id: `${direct ? 'files' : 'folder'} ${folder}`, title: folder.split('/').at(-1), route: `${folder}, ${files.length} ${files.length === 1 ? 'file' : 'files'}${direct ? ' directly in it' : ''}`,
-      up: direct ? `folder ${folder}` : folder.includes('/') ? `folder ${folderOf(folder)}` : null,
+      id: `${direct ? 'files' : 'folder'} ${folder}`, title: folder === ROOT ? 'The whole project' : folder.split('/').at(-1), route: `${folder === ROOT ? 'Project folder' : folder}, ${files.length} ${files.length === 1 ? 'file' : 'files'}${direct ? ' directly in it' : ''}`,
+      up: direct ? `folder ${folder}` : folder !== ROOT ? `folder ${folderOf(folder)}` : null,
       names, canName: true, labels: true, cards, columns: drawn.columns, middle: drawn.middle,
       note: [
         rest > 0 && `${shown.length} of ${all.length} are drawn: first the changed ones and the folders, then those with the most links. "Draw a folder or file" finds the others.`,
@@ -247,7 +254,7 @@ class Explorer {
 
   block(folder, files, loose) {
     const types = files.map((file) => this.card(file).type), type = types.sort((a, b) => types.filter((one) => one === b).length - types.filter((one) => one === a).length)[0];
-    const inside = new Set(files), changes = this.model.files.filter((file) => (loose ? inside.has(file.path) : file.path.startsWith(`${folder}/`)));
+    const inside = new Set(files), changes = this.model.files.filter((file) => (loose ? inside.has(file.path) : isIn(file.path, folder)));
     return {
       whole: true, folder: true, flow: `${loose ? 'files' : 'folder'} ${folder}`, type, label: loose ? 'Directly in this folder' : 'Folder', name: loose ? 'Other files' : folder.split('/').at(-1), method: `${files.length} ${files.length === 1 ? 'file' : 'files'}${changes.length ? `, ${changes.length} changed` : ''}`, file: folder, line: 1, fileId: -1, unknown: 0,
     };

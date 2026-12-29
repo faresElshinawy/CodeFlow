@@ -1,6 +1,7 @@
 // From changed files to the list on the left: features (routes), shared code and other changes.
 
-const { Linker } = require('./linker');
+const { Linker, SCRIPT } = require('./linker');
+const { Paths, shared, isSettings } = require('./files');
 const { toLines } = require('./diff');
 
 const SHARED_FROM = 4; // a changed method that this many features use is shared code
@@ -23,26 +24,34 @@ function titleOf({ controller, method, verb, uri }) {
   return subject && !title.replace(/^Form .*/, '').includes(' ') ? `${title} ${subject}` : title;
 }
 
-/** All routes, with the prefixes of the files that load them. */
-function routes(files) {
-  const names = [...files.keys()].filter((file) => file.startsWith('routes/')), loads = [];
+/** All routes, in any folder, with the prefixes of the files that load them. */
+function routes(files, paths = new Paths(files.keys())) {
+  const loads = [];
   for (const [from, { facts }] of files) for (const include of facts?.includes ?? []) {
-    const folder = from.slice(0, from.lastIndexOf('/') + 1);
-    const to = [include.file, folder + include.file, `routes/${include.file}`].find((file) => names.includes(file));
-    if (to && to !== from) loads.push({ ...include, from, to });
+    const to = paths.find(from, include.file) ?? paths.find(from, `routes/${include.file}`);
+    if (to) loads.push({ ...include, from, to });
   }
+  const byTarget = new Map();
+  for (const load of loads) byTarget.set(load.to, [...(byTarget.get(load.to) ?? []), load]);
   const join = (...parts) => parts.map((part) => part.replace(/^\/|\/$/g, '')).filter(Boolean).join('/');
   const contexts = (file, seen = []) => {
-    const by = loads.filter((load) => load.to === file && !seen.includes(load.from));
-    if (!by.length) return [{ prefix: file === 'routes/api.php' ? 'api' : '', controller: null }]; // Laravel's own default
-    return by.flatMap((load) => (names.includes(load.from) ? contexts(load.from, [...seen, file]) : [{ prefix: '', controller: null }])
+    const by = (byTarget.get(file) ?? []).filter((load) => !seen.includes(load.from));
+    if (!by.length) return [{ prefix: /(^|\/)routes\/api\.php$/i.test(file) ? 'api' : '', controller: null }]; // Laravel's own default
+    return by.flatMap((load) => (files.get(load.from).facts.routes.length || byTarget.has(load.from) ? contexts(load.from, [...seen, file]) : [{ prefix: '', controller: null }])
       .map((outer) => ({ prefix: join(outer.prefix, load.prefix), controller: load.controller ?? outer.controller })));
   };
-  return names.flatMap((file) => {
-    const found = files.get(file).facts?.routes ?? [];
-    return found.length ? contexts(file).flatMap((outer) => found.map((route) => ({ ...route, uri: `/${join(outer.prefix, route.uri)}`, controller: route.controller ?? (route.method ? outer.controller : null), file }))) : [];
-  });
+  return [...files].flatMap(([file, { facts }]) => (facts?.routes.length
+    ? contexts(file).flatMap((outer) => facts.routes.map((route) => ({ ...route, uri: `/${join(outer.prefix, route.uri)}`, controller: route.controller ?? (route.method ? outer.controller : null), file }))) : []));
 }
+
+/** A controller written as text, without its namespace: the class with that name that is nearest to the route file. */
+function controllerOf(route, linker, byShortName) {
+  if (!route.controller || linker.class(route.controller)) return route.controller;
+  const all = (byShortName.get(shortName(route.controller).toLowerCase()) ?? []).map((found) => ({ found, near: shared(route.file, found.file) })).sort((a, b) => b.near - a.near);
+  return all.length && (all.length === 1 || all[0].near > all[1].near) ? all[0].found.name : route.controller;
+}
+
+const insideClass = (version, line) => version.facts.classes.some((found) => found.line <= line && line <= found.end);
 
 /** The changed methods of one file, and the code outside its methods if that changed. */
 function changedMethods(change, now, old) {
@@ -54,6 +63,10 @@ function changedMethods(change, now, old) {
     };
     for (const found of version?.facts?.classes ?? []) for (const method of found.methods) add(found.name, method);
     for (const method of version?.facts?.functions ?? []) add(`functions in ${change.path}`, method);
+    if (version?.facts?.script && !version.facts.routes.length) { // lines of functions and classes stay empty, so that the numbers are right
+      methods.set(`functions in ${change.path.toLowerCase()}::${SCRIPT}`, { owner: `functions in ${change.path}`, method: version.facts.script, text: lines.map((line, index) => (inside.has(index + 1) || insideClass(version, index + 1) ? '' : line)).join('\n') });
+      return { methods, rest: '' };
+    }
     return { methods, rest: lines.filter((line, index) => !inside.has(index + 1) && line.trim()).join('\n') };
   };
   const after = read(now), before = read(old), found = [];
@@ -88,7 +101,9 @@ function analyse(world, changes) {
     before = new Linker(past);
   }
 
-  const all = routes(world.now), features = new Map();
+  const byShortName = new Map();
+  for (const found of linker.classes.values()) { const name = shortName(found.name).toLowerCase(); byShortName.set(name, [...(byShortName.get(name) ?? []), found]); }
+  const all = routes(world.now, linker.paths).map((route) => ({ ...route, controller: controllerOf(route, linker, byShortName) })), features = new Map();
   // Two controllers may share their short name: then the folder tells them apart.
   const named = new Map();
   for (const { controller } of all) if (controller) named.set(shortName(controller), (named.get(shortName(controller)) ?? new Set()).add(controller.toLowerCase()));
@@ -102,7 +117,13 @@ function analyse(world, changes) {
     const id = key ?? `${route.verb} ${route.uri}`;
     if (features.has(id)) continue;
     const starts = key ? [[key, 0], ...linker.requests(key).flatMap((request) => request.methods.map((method) => [method, 1]))] : [];
-    features.set(id, { id, key, route, title: titleOf(route), group: groupOf(route.controller), reach: linker.reach(starts), missing: Boolean(route.controller && !key), starts });
+    features.set(id, { id, key, route, title: titleOf(route), group: groupOf(route.controller), reach: linker.reach(starts), missing: Boolean(route.controller && !key && linker.ownsAll(route.controller)), starts });
+  }
+  // Pages of plain PHP: code that runs by itself, and that no other file includes.
+  const included = new Set(linker.includes().map(({ to }) => to));
+  for (const file of world.now.keys()) {
+    const key = !isSettings(file) && !/(^|\/)routes\//i.test(file) && !included.has(file) && linker.script(file);
+    if (key) features.set(key, { id: key, key, route: null, title: file.split('/').at(-1), subtitle: file, group: `Scripts in ${file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : 'the project folder'}`, reach: linker.reach([[key, 0]]), missing: false, starts: [[key, 0]] });
   }
 
   const classUse = new Map(), users = new Map([...changed.keys()].map((key) => [key, []]));

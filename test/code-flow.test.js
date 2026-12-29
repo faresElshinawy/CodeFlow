@@ -3,13 +3,13 @@ const { execFileSync } = require('child_process');
 const { Repository } = require('../extension/changes'), { Index } = require('../extension/code/index'), { Session } = require('../extension/session');
 const { Explorer, layout } = require('../extension/code/explore');
 const { analyse } = require('../extension/code/features'), { FlowBuilder, TYPES } = require('../extension/code/flow'), { diffRows, count, shorten } = require('../extension/code/diff');
-const { before, after } = require('./shop');
+const { before, after } = require('./shop'), { modules, plain } = require('./other-projects');
 
 const git = (root, ...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'core.autocrlf=false', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
 const write = (root, files) => { for (const [name, text] of Object.entries(files)) { const file = path.join(root, name); if (text === null) fs.rmSync(file); else { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); } } };
 const shop = () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'code-flow-test-'));
-  test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  test.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   git(root, 'init', '-q'); git(root, 'config', 'core.autocrlf', 'false'); write(root, before); git(root, 'add', '-A'); git(root, 'commit', '-qm', 'before');
   return root;
 };
@@ -131,7 +131,7 @@ test('the last commit can be compared too, and Windows line endings are no chang
 
 test('a project without any commit shows every file as new', async () => {
   const other = fs.mkdtempSync(path.join(os.tmpdir(), 'code-flow-test-'));
-  test.after(() => fs.rmSync(other, { recursive: true, force: true }));
+  test.after(() => fs.rmSync(other, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   git(other, 'init', '-q'); write(other, before);
   assert.ok((await read(other)).changes.every((change) => change.state === 'new'));
 });
@@ -174,7 +174,8 @@ test('a place in the project leads to the method on that line, the file or the f
   assert.equal(one.find('app/Services/OrderService.php', 1), 'file app/Services/OrderService.php');
   assert.equal(one.find('app/Services'), 'folder app/Services');
   assert.equal(one.find('app/Contracts/Orders.php', 5), `method ${CANCEL}`); // an interface leads to the class behind it
-  for (const nothing of ['', 'docs', '../secret', 'app/Serv']) assert.equal(one.find(nothing), null, nothing);
+  assert.equal(one.find(''), 'folder .');
+  for (const nothing of ['docs', '../secret', 'app/Serv']) assert.equal(one.find(nothing), null, nothing);
 });
 
 test('an unknown id draws nothing', async () => {
@@ -233,10 +234,14 @@ test('ten quick saves end with one list, the newest', async () => {
 });
 
 test('changes without a pause do not put off the refresh for ever', async () => {
-  const { sent, session: one } = session(shop(), 'php', 200), start = Date.now();
+  const folder = shop(), { sent, session: one } = session(folder, 'php', 200), start = Date.now();
   while (Date.now() - start < 1500) { one.refresh(undefined, 400); await new Promise((resolve) => setTimeout(resolve, 40)); }
   one.stop();
   assert.ok(sent.some((message) => message.type === 'busy'), 'nothing was read');
+  // Programs that were stopped let go of the folder: it can be renamed.
+  let free = false;
+  for (let tries = 0; !free && tries < 50; tries++) { await new Promise((resolve) => setTimeout(resolve, 100)); try { fs.renameSync(folder, `${folder}-x`); fs.renameSync(`${folder}-x`, folder); free = true; } catch { /* not yet */ } }
+  assert.ok(free, 'a program still holds the folder');
 });
 
 const last = (sent, type) => sent.filter((message) => message.type === type).at(-1);
@@ -402,4 +407,81 @@ test('code that is half typed keeps its last good links', async () => {
   await one.refresh(0);
   assert.equal(one.model.changed.size, methods);
   assert.ok(one.list().files[0].broken);
+});
+
+// ---------- projects that are not laid out like Laravel ----------
+const project = async (files, exclude = []) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'code-flow-test-'));
+  test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  write(folder, files);
+  const repository = new Repository(folder), index = new Index();
+  index.exclude = exclude;
+  const world = await index.load(folder, await repository.phpFiles(undefined, false), []), model = analyse(world, []);
+  return { folder, world, model, explorer: new Explorer(model, new FlowBuilder(model)), feature: (title) => [...model.features.values()].find((one) => one.title === title) };
+};
+
+test('routes of modules are found, with the prefix that their provider gives', async () => {
+  const { model } = await project(modules);
+  assert.deepEqual([...model.features.values()].filter((one) => one.route).map((one) => `${one.route.verb} ${one.route.uri} ${one.key?.split('\\').slice(1, 2)} ${one.title}`).sort(), [
+    'DELETE /api/blog/posts/{post} blog Delete posts', 'GET /api/health undefined GET /api/health', 'GET /api/shop/items shop List posts', 'GET /blog blog Show posts',
+    'GET /gone undefined Gone posts', 'GET /old/posts blog List posts', 'GET /package undefined From parent']);
+});
+
+test('a route is only "not found" when its method cannot come from a package', async () => {
+  const { model } = await project(modules);
+  assert.deepEqual([...model.features.values()].filter((one) => one.missing).map((one) => one.route.uri), ['/gone']);
+});
+
+test('what a route leads to is a controller, in any folder', async () => {
+  const { explorer, feature } = await project(modules), flow = explorer.build(`method ${feature('Delete posts').key}`);
+  assert.equal(flow.cards['modules\\blog\\web\\posts'].type, 'controller');
+});
+
+test('packages, storage and folders of the setting are left out', async () => {
+  const { world } = await project(modules, ['Modules/Shop']), files = [...world.now.keys()];
+  assert.ok(files.includes('Modules/Blog/routes/api.php'));
+  assert.ok(!files.some((file) => /^(vendor|storage|Modules\/Shop)\//.test(file)), files.join());
+});
+
+test('a page of plain PHP shows what it calls and includes', async () => {
+  const { model, explorer, feature } = await project(plain), page = feature('index.php');
+  assert.deepEqual([...model.features.values()].map((one) => one.subtitle).sort(), ['admin/index.php', 'index.php']); // header.php is included, config only holds settings
+  const flow = explorer.build(`method ${page.key}`);
+  assert.equal(flow.cards[flow.columns[0][0]].type, 'script');
+  const names = Object.values(flow.cards).map((card) => `${card.name}.${card.method}`);
+  for (const name of ['db.php.load_orders()', 'db.php.clean()', 'header.php.whole script']) assert.ok(names.includes(name), `${name} in ${names}`);
+  const file = explorer.build('file lib/db.php');
+  assert.deepEqual(file.columns[0].map((id) => file.cards[id].name).sort(), ['header', 'index', 'index']);
+  assert.ok(file.links.some((link) => link.kind.includes('includes')));
+});
+
+test('the whole project can be drawn as a folder', async () => {
+  const { explorer } = await project(plain);
+  assert.equal(explorer.build(explorer.find('')).title, 'The whole project');
+  assert.equal(explorer.build('folder lib').up, 'folder .');
+  assert.equal(explorer.find('index.php', 5), 'method functions in index.php::(script)');
+  assert.equal(explorer.find('index.php', 8), 'method functions in index.php::show_row');
+});
+
+test('a changed page is a feature, and its functions are apart from it', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'code-flow-test-'));
+  test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  git(folder, 'init', '-q'); git(folder, 'config', 'core.autocrlf', 'false'); write(folder, plain); git(folder, 'add', '-A'); git(folder, 'commit', '-qm', 'x');
+  write(folder, { 'index.php': plain['index.php'].replace('load_orders(10)', 'load_orders(20)') });
+  const { model } = await read(folder);
+  assert.deepEqual([...model.changed.keys()], ['functions in index.php::(script)']);
+  assert.deepEqual(model.listed.map((one) => one.subtitle), ['index.php']);
+  const card = new FlowBuilder(model).build(model.listed[0]).cards['functions in index.php'];
+  assert.deepEqual([card.added, card.removed], [1, 1]);
+  assert.ok(!card.code.includes('return clean'), 'the function has its own card');
+});
+
+test('a folder without Git can be drawn, and says why there are no changes', async () => {
+  const { folder } = await project(plain), { sent, session: one } = session(folder);
+  await one.refresh(0);
+  const { list, problem } = sent.find((message) => message.type === 'list');
+  assert.equal(problem, null);
+  assert.equal(list.hasGit, false);
+  one.answer({ type: 'explore', id: 'folder .' });
+  assert.equal(sent.at(-1).flow.title, 'The whole project');
 });

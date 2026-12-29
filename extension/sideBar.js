@@ -110,7 +110,7 @@ class SideBar {
     notes.show(review.notes.map((note) => ({ id: note.id, label: note.body.split('\n')[0], icon: note.lost ? 'warning' : 'note', description: `${note.path.split('/').at(-1)}:${note.line}`, tooltip: `${note.path}:${note.line}\n${note.body}`, go: { note: note.id }, menu: { kind: 'note', note: note.id } })), { description: String(review.notes.length) });
 
     const open = review.open.filter((one) => one.names.length).length;
-    this.state(list.files.length ? (total ? 'list' : 'noFeatures') : 'empty');
+    this.state(list.files.length ? (total ? 'list' : 'noFeatures') : list.hasGit === false ? 'noGit' : 'empty');
     main.view.badge = open ? { value: open, tooltip: `${amount(open, 'changed file')} not reviewed` } : undefined;
   }
 

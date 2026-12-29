@@ -1,8 +1,8 @@
 {
   "name": "code-flow",
   "displayName": "Code Flow",
-  "description": "Draws a Laravel project as a diagram: your Git changes, or any folder, file or method, and how they work together.",
-  "version": "0.4.0",
+  "description": "Draws a PHP or Laravel project as a diagram: your Git changes, or any folder, file or method, and how they work together.",
+  "version": "0.5.0",
   "publisher": "faresElshinawy",
   "license": "MIT",
   "repository": {
@@ -76,6 +76,11 @@
         "view": "codeFlow.list",
         "when": "codeFlow.state == noFolder",
         "contents": "Open a Laravel project to see its changes.\n[Open Folder](command:vscode.openFolder)"
+      },
+      {
+        "view": "codeFlow.list",
+        "when": "codeFlow.state == noGit",
+        "contents": "This folder has no Git, so there are no changes to show.\n[Draw a folder or file](command:codeFlow.choose)"
       },
       {
         "view": "codeFlow.list",
@@ -587,6 +592,15 @@
             }
           },
           "markdownDescription": "Your own colors, for dark and light themes. Easier to change with the **Colors** button at the top of the diagram."
+        },
+        "codeFlow.exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "resource",
+          "markdownDescription": "Folders to leave out, such as `legacy` or `app/Old`. `vendor`, `node_modules`, tests and Blade views are always left out."
         }
       }
     }

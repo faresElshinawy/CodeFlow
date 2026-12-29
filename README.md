@@ -1,6 +1,6 @@
 # Code Flow
 
-See what your Git changes do, and review them, as a diagram inside VS Code. For Laravel projects.
+See what your Git changes do, and review them, as a diagram inside VS Code. For Laravel, projects made of modules, and plain PHP.
 
 ![The list of changes on the left and the diagram on the right](docs/overview.png)
 
@@ -115,17 +115,28 @@ Cards, arrows and lines have names for screen readers.
 | "Nothing is uncommitted" | Click **Show the last commit** |
 | "Calls could not be followed" | The code does not say which class a value has. A type, or a comment such as `@return Collection<int, Order>`, helps |
 
-## What it reads, and what it does not
+## Which projects it reads
+
+| Project | What works |
+|---|---|
+| Laravel | Everything |
+| Laravel with modules, such as `Modules/Shop/routes/api.php` | Everything. Routes get the prefix that the module's provider gives them |
+| Plain PHP | Pages show what they call and include. A changed page is listed like a feature, under "Scripts in …" |
+| A folder without Git | You can draw any folder, file or method. The lists of changes stay empty |
+
+It reads every PHP file in the project, in any folder. It leaves out `vendor`, `node_modules`, `storage`, tests, Blade views, and files above 512 KB, which hold data and not code. To leave out more, add folders to `codeFlow.exclude` in your settings, for example `["legacy", "app/Old"]`.
+
+A first look at a very large project takes a few seconds. After that, only changed files are read again.
+
+## What it does, and what it does not
 
 - It reads PHP without running it: no `artisan`, no `.env`, no database. Nothing leaves your computer.
 - It changes nothing in your project, except when you click Stage or Discard.
-- Today it reads the folders that `composer.json` names, and routes from the `routes` folder. Routes inside modules, and plain PHP projects, are not supported yet.
-- Middleware and Blade views are not in the diagram.
+- Middleware, Blade views, WordPress hooks and the routes of other frameworks are not in the diagram.
 - The order of steps is the order in the code, not a recording of a real request.
 
 ## What comes next
 
-- [ ] Any PHP project: modules in any folder, and plain PHP
 - [ ] Any commit or branch, by picking it or typing its ID
 - [ ] Other drawings: flowchart, sequence diagram and map. The [design page](design/mockup.html) shows how they will look
 

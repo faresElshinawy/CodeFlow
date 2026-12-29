@@ -4,6 +4,7 @@ const { Index } = require('./code/index');
 const { analyse } = require('./code/features');
 const { FlowBuilder } = require('./code/flow');
 const { Explorer } = require('./code/explore');
+const { SCRIPT } = require('./code/linker');
 const { diffRows, count, shorten, toLines } = require('./code/diff');
 const { Ticks } = require('./review/ticks');
 const { Notes, nearest } = require('./review/notes');
@@ -43,7 +44,8 @@ class Session {
     const turn = ++this.turn, running = this.running = new AbortController(), { signal } = running;
     this.send({ type: 'busy', on: true });
     try {
-      const [changes, files] = await Promise.all([this.repository.changes(this.from, signal), this.repository.phpFiles(signal)]);
+      const hasGit = this.hasGit = await this.repository.hasGit(signal);
+      const [changes, files] = await Promise.all([hasGit ? this.repository.changes(this.from, signal) : [], this.repository.phpFiles(signal, hasGit)]);
       let world = { now: new Map(), old: new Map() }, problem = null;
       try {
         world = await this.index.load(this.repository.root, files, changes.map(({ oldPath, oldText }) => ({ path: oldPath, text: oldText })), signal);
@@ -71,12 +73,12 @@ class Session {
   list() {
     const { files, tests, listed, shared, other, otherFiles, changed } = this.model;
     const groups = new Map();
-    const method = (key) => { const one = changed.get(key), { owner, name, state, file } = one; one.count ??= count(diffRows(one.oldText, one.newText)); return { id: key, name: owner.startsWith('functions in ') ? `${name}()` : `${shortName(owner)}.${name}()`, state, path: file.path, ...one.count }; };
+    const method = (key) => { const one = changed.get(key), { owner, name, state, file } = one; one.count ??= count(diffRows(one.oldText, one.newText)); return { id: key, name: name === SCRIPT ? file.path.split('/').at(-1) : owner.startsWith('functions in ') ? `${name}()` : `${shortName(owner)}.${name}()`, state, path: file.path, ...one.count }; };
     const inFeature = new Map();
     for (const [key, by] of this.model.users) for (const { feature, depth } of by) inFeature.set(feature, [...(inFeature.get(feature) ?? []), { key, depth }]);
-    for (const feature of listed) groups.set(feature.group, [...(groups.get(feature.group) ?? []), { id: feature.id, title: feature.title, changes: (inFeature.get(feature) ?? []).sort((a, b) => a.depth - b.depth).map(({ key }) => method(key)), route: `${feature.route.verb} ${feature.route.uri}` }]);
+    for (const feature of listed) groups.set(feature.group, [...(groups.get(feature.group) ?? []), { id: feature.id, title: feature.title, changes: (inFeature.get(feature) ?? []).sort((a, b) => a.depth - b.depth).map(({ key }) => method(key)), route: feature.route ? `${feature.route.verb} ${feature.route.uri}` : feature.subtitle }]);
     return {
-      from: this.from, tests,
+      from: this.from, hasGit: this.hasGit, tests,
       files: files.map((file, id) => ({ id, path: file.path, state: file.state, broken: Boolean(file.broken), ...(file.binary ? {} : count(this.rows(file))) })),
       groups: [...groups].map(([name, features]) => ({ name, features })).sort((a, b) => a.name.localeCompare(b.name)),
       shared: shared.map(({ key, features }) => ({ ...method(key), features: features.map(({ id, title, group }) => ({ id, title, group })) })),

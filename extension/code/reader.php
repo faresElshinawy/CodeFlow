@@ -50,6 +50,25 @@ final class Values
         return $expr instanceof Node\Scalar\String_ && str_contains($expr->value, '\\') ? ltrim($expr->value, '\\') : null;
     }
 
+    /**
+     * The part of a path that is written out: 'a.php', __DIR__.'/a.php', base_path('a.php').
+     * module_path('Shop', '/a.php') becomes '~Shop/a.php', and '~/a.php' when the name of the module is not written out.
+     */
+    public static function path(?Node $node): ?string
+    {
+        if ($node instanceof Expr\FuncCall && self::name($node->name) === 'module_path') {
+            [$module, $path] = [self::argument($node, 0), self::path(self::argument($node, 1))];
+
+            return $path === null ? null : '~' . ($module instanceof Node\Scalar\String_ ? $module->value : '') . '/' . ltrim($path, '/');
+        }
+        if ($node instanceof Expr\FuncCall && $node->args) {
+            $node = self::argument($node, count($node->args) - 1);
+        }
+        $node = $node instanceof Expr\BinaryOp\Concat ? $node->right : $node;
+
+        return $node instanceof Node\Scalar\String_ && preg_match('/\.(php|inc)$/', $node->value) ? $node->value : null;
+    }
+
     public static function type(?Node $type): ?string
     {
         if ($type instanceof Node\NullableType) {
@@ -169,8 +188,8 @@ final class StepCollector extends NodeVisitorAbstract
 
     public function enterNode(Node $node)
     {
-        if ($node instanceof Stmt\ClassLike) {
-            return NodeVisitor::DONT_TRAVERSE_CURRENT_AND_CHILDREN; // its $this is another object
+        if ($node instanceof Stmt\ClassLike || $node instanceof Stmt\Function_) {
+            return NodeVisitor::DONT_TRAVERSE_CURRENT_AND_CHILDREN; // a class has another $this, a function is read on its own
         }
 
         if ($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction) {
@@ -198,6 +217,8 @@ final class StepCollector extends NodeVisitorAbstract
     {
         if ($node instanceof Expr\Assign && $node->var instanceof Expr\Variable && is_string($node->var->name)) {
             $this->variables[$node->var->name] = Values::describe($node->expr, $this->variables);
+        } elseif ($node instanceof Expr\Include_ && ($file = Values::path($node->expr))) {
+            $this->steps[] = ['include', $file, $node->getStartLine()];
         } elseif ($node instanceof Expr\New_ && $node->class instanceof Node\Name) {
             $this->steps[] = ['new', $node->class->toString(), $node->getStartLine()];
         } elseif ($node instanceof Expr\FuncCall && ($name = Values::name($node->name))) {
@@ -245,7 +266,7 @@ final class RouteReader
     /** @var list<array> */
     public array $routes = [];
 
-    /** @var list<array> */
+    /** @var array<string, array> */
     public array $includes = [];
 
     /** @param array<Node> $statements */
@@ -262,8 +283,9 @@ final class RouteReader
 
     public function expression(Expr $expr, string $prefix, ?string $controller): void
     {
-        if ($expr instanceof Expr\Include_ && ($file = $this->file($expr->expr))) {
-            $this->includes[] = ['file' => $file, 'prefix' => $prefix, 'controller' => $controller];
+        $loads = $expr instanceof Expr\MethodCall && Values::name($expr->name) === 'loadRoutesFrom' ? Values::argument($expr, 0) : null;
+        if (($expr instanceof Expr\Include_ || $loads) && ($file = Values::path($loads ?? $expr->expr))) {
+            $this->load($file, $prefix, $controller, $expr);
 
             return;
         }
@@ -308,8 +330,17 @@ final class RouteReader
         $body = Values::argument($call, count($call->args) - 1);
         if ($body instanceof Expr\Closure) {
             $this->read($body->stmts, $prefix, $controller);
-        } elseif ($file = $this->file($body)) {
-            $this->includes[] = ['file' => $file, 'prefix' => $prefix, 'controller' => $controller];
+        } elseif ($file = Values::path($body)) {
+            $this->load($file, $prefix, $controller, $call);
+        }
+    }
+
+    /** A provider is read statement by statement, so a line inside a group is met twice. The one with the prefix counts. */
+    private function load(string $file, string $prefix, ?string $controller, Expr $at): void
+    {
+        $id = $at->getStartLine() . ' ' . $file;
+        if (!isset($this->includes[$id]) || strlen($prefix) > strlen($this->includes[$id]['prefix'])) {
+            $this->includes[$id] = ['file' => $file, 'prefix' => $prefix, 'controller' => $controller, 'line' => $at->getStartLine()];
         }
     }
 
@@ -364,15 +395,6 @@ final class RouteReader
     {
         return trim(trim($prefix, '/') . '/' . trim($end, '/'), '/');
     }
-
-    /** The path in base_path('routes/api.php'), __DIR__.'/api.php' or 'api.php'. */
-    private function file(?Node $node): ?string
-    {
-        $node = $node instanceof Expr\FuncCall ? Values::argument($node, 0) : $node;
-        $node = $node instanceof Expr\BinaryOp\Concat ? $node->right : $node;
-
-        return $node instanceof Node\Scalar\String_ && str_ends_with($node->value, '.php') ? ltrim($node->value, '/') : null;
-    }
 }
 
 final class FileReader
@@ -418,17 +440,31 @@ final class FileReader
         $routes = new RouteReader();
         $routes->read($statements);
         foreach ($this->finder->findInstanceOf($statements, Stmt\ClassLike::class) as $class) { // a provider that loads route files
+            $loader = new RouteReader();
             foreach ($this->finder->findInstanceOf([$class], Stmt\Expression::class) as $statement) {
-                $loader = new RouteReader();
                 $loader->expression($statement->expr, '', null);
-                array_push($routes->includes, ...$loader->includes);
             }
+            $routes->includes += $loader->includes;
         }
         $facts['routes'] = $routes->routes;
-        $facts['includes'] = $routes->includes;
+        $facts['includes'] = array_values($routes->includes);
+        $facts['script'] = $this->script($statements, $code);
         $facts['mentions'] = (object) $facts['mentions'];
 
         return $facts;
+    }
+
+    /** Code outside classes and functions, as in a plain PHP page. */
+    private function script(array $statements, string $code): ?array
+    {
+        $inside = [];
+        foreach ($statements as $statement) {
+            array_push($inside, ...($statement instanceof Stmt\Namespace_ ? $statement->stmts : [$statement]));
+        }
+        $collector = new StepCollector([]);
+        (new NodeTraverser($collector))->traverse($inside);
+
+        return $collector->steps ? ['name' => '(script)', 'line' => 1, 'end' => substr_count(rtrim($code), "\n") + 1, 'takes' => [], 'returns' => null, 'relation' => null, 'steps' => $collector->steps] : null;
     }
 
     private function classFacts(Stmt\ClassLike $class, array &$facts): array
@@ -490,6 +526,7 @@ final class FileReader
                 default => 'class',
             },
             'line' => $class->getStartLine(),
+            'end' => $class->getEndLine(),
             'parent' => $class instanceof Stmt\Class_ && $class->extends ? $class->extends->toString() : null,
             'interfaces' => $names($class instanceof Stmt\Interface_ ? $extends : $class->implements ?? []),
             'traits' => $traits,

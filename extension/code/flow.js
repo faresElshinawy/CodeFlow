@@ -1,11 +1,11 @@
 // One feature as cards, folded steps and links. The styles on the screen only draw this.
 
-const { Linker } = require('./linker');
-const { diffRows, count, toLines } = require('./diff');
+const { Linker, SCRIPT, callName } = require('./linker');
+const { diffRows, count, toLines, closeGaps } = require('./diff');
 const { shortName } = require('./features');
 
 const MAX_UNCHANGED = 8, MAX_CALLERS = 6;
-const NAMES = { observer: 'observer', validation: 'rule', response: 'resource', service: 'class', model: 'model', job: 'job', controller: 'controller', helper: 'helper' };
+const NAMES = { observer: 'observer', validation: 'rule', response: 'resource', service: 'class', model: 'model', job: 'job', controller: 'controller', helper: 'helper', script: 'script' };
 const plural = (name) => (name === 'class' ? 'classes' : `${name}s`);
 
 /** The end of a long address. The full one stands in the title. */
@@ -17,7 +17,10 @@ const shortUri = (uri) => {
 };
 
 class FlowBuilder {
-  constructor(model) { Object.assign(this, model); }
+  constructor(model) {
+    Object.assign(this, model);
+    this.controllers = new Set([...this.features.values()].filter((feature) => feature.route?.controller).map((feature) => feature.route.controller.toLowerCase())); // in any folder
+  }
 
   source(key) {
     const removed = this.changed.get(key)?.state === 'deleted';
@@ -32,8 +35,14 @@ class FlowBuilder {
     if (linker.is(name, 'model') || owner.kind === 'enum' || /\\Models\\/.test(name)) return 'model';
     if (/\\Observers\\/.test(name) || [...linker.observers.values()].some((list) => list.includes(name))) return 'observer';
     if (linker.is(name, 'job') || /\\(Jobs|Listeners)\\/.test(name)) return 'job';
-    if (/\\Controllers\\/.test(name)) return 'controller';
+    if (/\\Controllers\\/.test(name) || this.controllers.has(name.toLowerCase())) return 'controller';
     return 'service';
+  }
+
+  /** Gets a card of its own: a service, and in plain PHP also a function of another file. */
+  isMain(key, start) {
+    const { class: owner } = this.linker.method(key), type = this.type(owner);
+    return type === 'service' || (type === 'helper' && start.startsWith('functions in ') && !this.helpers.has(owner.name.toLowerCase()) && !start.startsWith(`${owner.name.toLowerCase()}::`));
   }
 
   line(file, number) { return (toLines(this.linker.files.get(file)?.text)[number - 1] ?? '').trim(); }
@@ -44,8 +53,8 @@ class FlowBuilder {
     const rows = change ? diffRows(change.oldText, change.newText, method.line, change.oldLine) : toLines(linker.files.get(file).text).slice(method.line - 1, method.end).map((text, index) => ({ sign: ' ', line: method.line + index, text }));
     const indent = Math.min(...rows.filter((row) => row.text.trim()).map((row) => row.text.match(/^\s*/)[0].length));
     return {
-      flow: removed ? null : `method ${key}`, type: this.type(owner), name: owner.kind === 'functions' ? file.split('/').at(-1) : shortName(owner.name), method: `${method.name}()`, file, line: method.line,
-      code: rows.map((row) => row.sign + row.text.slice(indent)).join('\n'),
+      flow: removed ? null : `method ${key}`, ...(owner.kind === 'functions' && method.name !== SCRIPT && { label: 'Function' }), type: method.name === SCRIPT ? 'script' : this.type(owner), name: owner.kind === 'functions' ? file.split('/').at(-1) : shortName(owner.name), method: callName(method.name), file, line: method.line,
+      code: (method.name === SCRIPT ? closeGaps(rows) : rows.map((row) => row.sign + row.text.slice(indent))).join('\n'),
       ...(change && { key, state: change.state, oldLine: change.oldLine, ...count(rows) }), gone: removed, fileId: this.files.findIndex((one) => one.path === file || one.oldPath === file), unknown: linker.steps(key).unknown, ...more,
     };
   }
@@ -97,7 +106,7 @@ class FlowBuilder {
 
       const steps = this.stepsOf(feature.key), services = [];
       for (const step of steps) {
-        if (step.kind !== 'calls' || this.type(linker.method(step.to).class) !== 'service' || step.own) continue;
+        if (step.kind !== 'calls' || !this.isMain(step.to, feature.key) || step.own) continue;
         const id = place(classOf(step.to), 2, () => this.card(step.to, { via: step.via }), [step.to]);
         link(controller, id, 'calls', this.at(step));
         if (!services.includes(id)) services.push(id);
