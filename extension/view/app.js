@@ -5,7 +5,7 @@
   const vscode = acquireVsCodeApi();
   const view = { review: { methods: new Set(), open: [], features: new Set(), notes: [] }, writing: null, version: 0, list: null, pick: null, flow: null, open: new Set(), popup: null, ...vscode.getState() };
   view.open = new Set(); view.past = [];
-  Object.assign(view, { trail: [], leads: new Map(), see: null }); // where one came from in the window, where names lead, and what was asked for
+  Object.assign(view, { trail: [], leads: new Map(), see: null, all: new Set() }); // where one came from in the window, where names lead, and what was asked for
   const isPlace = (id) => /^(folder|files|file|method|changed) /.test(id ?? '');
   const ask = (message) => vscode.postMessage(message);
   const remember = () => vscode.setState({ pick: view.pick });
@@ -39,10 +39,14 @@
           el('button', { id: 'allChanges', onclick: () => { view.allChanges = !view.allChanges; changesBar(); } }), el('span', { id: 'where' }), el('span', { id: 'reviewedHere' })),
         el('div', { id: 'jumps', hidden: true })),
         el('div', { id: 'stage', tabindex: 0, role: 'group', 'aria-label': 'Diagram. Tab goes through its cards and arrows. The arrow keys move it, plus and minus zoom, 0 shows everything.' }, el('div', { id: 'world' })), el('div', { id: 'page', hidden: true }),
-        el('footer', {}, el('span', { class: 'key new' }, 'New'), el('span', { class: 'key changed' }, 'Changed'), el('span', { class: 'key deleted' }, 'Deleted'), el('span', {}, 'No dot: not changed'), el('span', { class: 'grow' }), el('button', { id: 'keys', popovertarget: 'keyList' }, 'Keys'),
+        el('footer', {}, el('span', { class: 'key new' }, 'New'), el('span', { class: 'key changed' }, 'Changed'), el('span', { class: 'key deleted' }, 'Deleted'), el('span', {}, 'No dot: not changed'), el('span', { class: 'grow' }), el('button', { id: 'memory', class: 'quiet', popovertarget: 'memoryInfo', title: 'What Code Flow keeps in memory' }, 'Memory'), el('button', { id: 'keys', popovertarget: 'keyList' }, 'Keys'),
           el('span', { class: 'zoom' }, el('button', { id: 'out', 'aria-label': 'Zoom out' }, '−'), el('button', { id: 'fit' }, 'Fit'), el('button', { id: 'in', 'aria-label': 'Zoom in' }, '+'))))),
-    el('div', { id: 'keyList', popover: 'auto', role: 'group', 'aria-label': 'Keys' }, el('dl', {}, ...[['N, P', 'Next and previous change'], ['Enter', 'Show its code'], ['Tab', 'Next card, arrow or name'], ['Arrow keys', 'Move the drawing'], ['+, −', 'Zoom'], ['0', 'Show everything'], ['Escape', 'Close the window']].flatMap(([key, does]) => [el('dt', {}, key), el('dd', {}, does)]))),
+    el('div', { id: 'keyList', popover: 'auto', role: 'group', 'aria-label': 'Keys' }, el('dl', {}, ...[['N, P', 'Next and previous change'], ['Enter', 'Show its code'], ['Tab', 'Next card, arrow or name'], ['Arrow keys', 'Move the drawing'], ['+, −', 'Zoom'], ['0', 'Show everything'], ['Alt and ←', 'Back'], ['Escape', 'Close the window']].flatMap(([key, does]) => [el('dt', {}, key), el('dd', {}, does)]))),
+    el('div', { id: 'memoryInfo', popover: 'auto', role: 'group', 'aria-label': 'Memory' }, el('dl', { id: 'memoryRows' }), el('p', {}, 'VS Code runs all extensions in one process, so the part of Code Flow is an estimate.'),
+      el('button', { id: 'freeMemory', onclick: () => ask({ type: 'free' }) }, 'Free the memory'), el('p', {}, 'The drawing stays. Your next click reads the project again.')),
     el('dialog', { id: 'popup', 'aria-labelledby': 'popupTitle' }), el('div', { id: 'say', class: 'hidden', role: 'status' }));
+
+  $('#memoryInfo').addEventListener('toggle', (event) => { clearInterval(view.watching); if (event.newState === 'open') { ask({ type: 'memory' }); view.watching = setInterval(() => ask({ type: 'memory' }), 3000); } });
 
   const world = $('#world'), { fit, look, zoom, show } = viewport($('#stage'), world, () => reveal()), popup = $('#popup');
   $('#in').onclick = () => zoom(1.2); $('#out').onclick = () => zoom(1 / 1.2); $('#fit').onclick = fit;
@@ -179,10 +183,9 @@
    * @param id what the window shows, review: the button to tick it
    */
   const foot = (id, review) => {
-    const from = view.trail.at(-1), all = from ? [] : stops(), at = all.indexOf(id), before = at === 0 && neighbour(-1), after = at === all.length - 1 && neighbour(1);
-    if (!from && at < 0 && !review) return null;
-    return el('div', { class: 'stepper' }, from && el('button', { id: 'goBack', onclick: goBack }, `← Back to ${from.title}`),
-      at >= 0 && el('button', { id: 'previous', title: before ? `Previous feature: ${before.title}` : 'Key: P', disabled: at === 0 && !before, onclick: () => step(-1) }, '‹ Previous'), at >= 0 && el('span', {}, `Change ${at + 1} of ${all.length}`),
+    const all = view.trail.length ? [] : stops(), at = all.indexOf(id), before = at === 0 && neighbour(-1), after = at === all.length - 1 && neighbour(1);
+    if (at < 0 && !review) return null;
+    return el('div', { class: 'stepper' }, at >= 0 && el('button', { id: 'previous', title: before ? `Previous feature: ${before.title}` : 'Key: P', disabled: at === 0 && !before, onclick: () => step(-1) }, '‹ Previous'), at >= 0 && el('span', {}, `Change ${at + 1} of ${all.length}`),
       el('span', { class: 'grow' }), after && el('span', { class: 'then' }, `Then: ${after.title}`), review,
       at >= 0 && el('button', { id: 'next', class: 'main', title: 'Key: N', disabled: at === all.length - 1 && !after, onclick: () => step(1) }, after ? 'Next feature ›' : 'Next change ›'));
   };
@@ -207,13 +210,17 @@
     $('#reviewedHere').textContent = `${all.filter(isDone).length} of ${all.length} reviewed`;
     $('#jumps').replaceChildren(...($('#jumps').hidden ? [] : all).map((id) => { const card = view.flow.cards[id], found = change(card); return el('button', { class: `jump is-${found.state} ${view.at === id ? 'here' : ''}`, 'data-vscode-context': context(card, id), 'data-jump': id, onclick: () => goTo(id, { open: true }) }, stateDot(found.state), nameOf(card), ...numbers(found.added, found.removed), isDone(id) && tickMark()); }));
   };
+  /** Back in the window, and without a window back in the diagram: with Alt and ←, or the back button of the mouse. */
+  const back = () => { const button = popup.open ? $('#goBack', popup) : $('#back:enabled'); button?.click(); return Boolean(button); };
+  document.addEventListener('mouseup', (event) => { if (event.button === 3 && back()) event.preventDefault(); });
   document.addEventListener('keydown', (event) => {
+    if (event.altKey && event.key === 'ArrowLeft' && back()) return event.preventDefault();
     if (event.ctrlKey || event.metaKey || event.altKey || event.target.matches('textarea, select, input')) return;
     const by = { n: 1, p: -1 }[event.key.toLowerCase()];
     if (by && view.list) { event.preventDefault(); step(by, true); }
   });
 
-  const head = (type, title, info, counts) => el('div', { class: 'top' }, type && icon(type), el('div', { class: 'grow' }, el('h3', { id: 'popupTitle' }, title), el('p', {}, info)), ...(counts ? numbers(counts.added, counts.removed) : []), el('button', { onclick: () => popup.close(), 'aria-label': 'Close' }, '✕'));
+  const head = (type, title, info, counts) => el('div', { class: 'top' }, view.trail.length > 0 && el('button', { id: 'goBack', title: `Back to ${view.trail.at(-1).title}. Keys: Alt and ←`, onclick: goBack }, '← Back'), type && icon(type), el('div', { class: 'grow' }, el('h3', { id: 'popupTitle' }, title), el('p', {}, info)), ...(counts ? numbers(counts.added, counts.removed) : []), el('button', { onclick: () => popup.close(), 'aria-label': 'Close' }, '✕'));
   /** One quiet row: how much is shown on the left, where else to go on the right. */
   const tools = (left, ...right) => el('div', { class: 'tools' }, left, el('span', { class: 'grow' }), ...right);
   const tool = (label, onclick, more) => el('button', { class: 'quiet', onclick, ...more }, label);
@@ -315,7 +322,7 @@
   const showLink = (link) => {
     const index = view.flow.links.indexOf(link), { cards } = view.flow;
     Object.assign(view, { popup: { kind: 'link' }, trail: [], see: null });
-    present(head(null, `${cards[link.from].name} ${link.kind} ${cards[link.to].name}`, 'The lines behind this arrow'),
+    present(head(null, `${cards[link.from].name} ${link.kind} ${cards[link.to].name}`, link.total > link.at.length ? `The first ${link.at.length} of ${link.total} lines behind this arrow. The drawings of the smaller folders show the others.` : 'The lines behind this arrow'),
       el('ul', { class: 'at' }, ...link.at.map(([file, line, code], at) => el('li', {}, el('button', { onclick: () => { popup.close(); ask({ type: 'open', link: index, at }); } }, el('code', {}, code), el('small', {}, `${file}:${line}`))))));
   };
 
@@ -354,7 +361,7 @@
     enable([[$('#back'), view.past.length > 0], [$('#sideBar'), true]]);
     $('#up').hidden = !flow?.up;
     $('#names').hidden = !flow?.canName; $('#byName').checked = Boolean(view.names);
-    $('#note').hidden = !flow?.note; $('#note').textContent = flow?.note ?? '';
+    $('#note').hidden = !flow?.note; $('#note').replaceChildren(flow?.note ?? '', ...(flow?.more ?? []).map(({ name, text }) => el('button', { onclick: () => { view.all.add(name); request(view.pick); } }, text)));
     const all = listed(), at = all.findIndex(({ id }) => id === view.pick), before = neighbour(-1), after = neighbour(1);
     const isOne = at >= 0 && all.length > 1; // then the list is the title, and the heading is only for screen readers
     $('#features').hidden = $('#featureCount').hidden = !isOne;
@@ -400,6 +407,7 @@
     const style = styleNow(), on = {
       open: view.open, link: showLink, context,
       badge: (id) => { const card = view.flow.cards[id], on = card.whole ? fileDone(card.fileId) : view.review.methods.has(card.key); return (card.key || card.fileId >= 0) && el('span', { class: `tick ${on ? 'on' : ''}`, 'aria-label': on ? 'Reviewed' : 'Not reviewed yet', title: on ? 'Reviewed. Click to undo.' : 'Mark as reviewed', onclick: (event) => { event.stopPropagation(); ask({ type: 'tick', on: !on, version: view.version, ...(card.whole ? { file: card.fileId } : { method: card.key }) }); } }, check()); }, card: (id) => { Object.assign(view, { trail: [], see: null }); if (change(view.flow.cards[id])) mark(id); showCard(id, view.flow.cards[id]); },
+      more: (name, fold) => { view.all.add(name); view.refresh = true; if (fold) keepFocus(['fold', fold]); else $('#stage').focus({ preventScroll: true }); request(view.pick); },
       fold: (name) => { view.open.has(name) ? view.open.delete(name) : view.open.add(name); drawFlow(true); },
     };
     ({ cards: drawCards, flowchart: drawChart, sequence: drawSequence })[style](world, view.flow, on);
@@ -409,7 +417,7 @@
   };
 
   // ---------- what is shown ----------
-  const request = (id) => (id in pages ? showPage() : ask(isPlace(id) ? { type: 'explore', id, names: Boolean(view.names) } : { type: 'feature', id }));
+  const request = (id) => (id in pages ? showPage() : ask({ ...(isPlace(id) ? { type: 'explore', id, names: Boolean(view.names) } : { type: 'feature', id }), all: [...view.all] }));
   const picked = () => { remember(); ask({ type: 'picked', id: view.pick }); };
   /** @param back this is the way back, stay: the keyboard stays where it is, arrive: the change to go to there */
   const pick = (id, { back, stay, arrive = null } = {}) => {
@@ -417,6 +425,7 @@
     // What had the focus is about to go. Then it moves to the title, and a screen reader reads that.
     view.toTitle = !stay && document.hasFocus() && document.activeElement !== document.body;
     Object.assign(view, { pick: id, at: null, allChanges: false, arrive });
+    view.all.clear();
     view.open.clear(); picked(); request(id);
   };
   const arrived = () => { if (view.toTitle) $('#title').focus({ preventScroll: true }); view.toTitle = false; };
@@ -427,7 +436,13 @@
   };
 
   const answers = {
-    busy: ({ on }) => { document.body.classList.toggle('busy', on); $('#stage').setAttribute('aria-busy', on); $('#refresh').textContent = on ? 'Reading…' : 'Refresh'; },
+    memory: ({ own, files, helpers, all, free }) => {
+      const size = (bytes) => (bytes > 0 && bytes < 1e6 ? 'under 1 MB' : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
+      $('#memory').textContent = `Memory: ${size(own)}`;
+      $('#memoryRows').replaceChildren(...[['Code Flow keeps', files ? `${own < 1e6 ? '' : 'about '}${size(own)}, for ${files.toLocaleString('en')} files` : 'almost nothing'], ['PHP helpers now', helpers ? `${helpers}, about 30 MB each` : 'none'], ['All extensions together', size(all)], ['Free on this computer', size(free)]].flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, value)]));
+      $('#freeMemory').disabled = !files;
+    },
+    busy: ({ on, slow }) => { document.body.classList.toggle('busy', on); $('#stage').setAttribute('aria-busy', on); $('#refresh').textContent = on ? 'Reading…' : 'Refresh'; if (slow) note('Little memory is free, so fewer helpers read the project. It takes longer.'); else if (!on && view.slow) note(); view.slow = Boolean(slow) || (on && view.slow); },
     failed: ({ text }) => note(`The changes could not be read: ${text}`),
     list: ({ version, list, problem }) => {
       const before = view.popup, seen = popup.open && before?.kind === 'card' && view.trail.length > 0;

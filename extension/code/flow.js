@@ -5,7 +5,7 @@ const { diffRows, count, toLines, closeGaps } = require('./diff');
 const { shortName } = require('./features');
 
 const MAX_UNCHANGED = 8, MAX_CALLERS = 6;
-const MOST_IN_COLUMN = 7, FEW_FILLERS = 3;
+const MOST_SERVICES = 12, MOST_IN_COLUMN = 7, FEW_FILLERS = 3;
 /** What an arrow says when it is more than a call. */
 const WORDS = { makes: 'makes', runs: 'runs', extends: 'extends', 'is filled by': 'filled by' };
 const MAIN = new Set(['service', 'own', 'contract']); // these get a card of their own
@@ -25,6 +25,9 @@ class FlowBuilder {
     Object.assign(this, model);
     this.controllers = new Set([...this.features.values()].filter((feature) => feature.route?.controller).map((feature) => feature.route.controller.toLowerCase())); // in any folder
   }
+
+  /** How many of something are drawn at first. `all` holds the names of what the user asked to see completely. */
+  limit(name, first) { return this.all?.has(name) ? Infinity : first; }
 
   source(key) {
     const removed = this.changed.get(key)?.state === 'deleted';
@@ -129,8 +132,10 @@ class FlowBuilder {
       else if (!requests.length) link('route', controller, 'handles', [route.file, route.line, this.line(route.file, route.line)]);
 
       const steps = this.stepsOf(feature.key), services = [];
-      for (const step of steps) {
-        if (step.kind !== 'calls' || !this.isMain(step.to, feature.key) || step.own) continue;
+      const used = steps.filter((step) => step.kind === 'calls' && this.isMain(step.to, feature.key) && !step.own), names = [...new Set(used.map((step) => classOf(step.to)))];
+      const isChanged = new Set(used.filter((step) => this.changed.has(step.to)).map((step) => classOf(step.to))), first = new Set(names.sort((a, b) => isChanged.has(b) - isChanged.has(a)).slice(0, MOST_SERVICES)); // the others stand under the card
+      for (const step of used) {
+        if (!first.has(classOf(step.to))) continue;
         const id = place(classOf(step.to), 2, () => this.card(step.to, { via: step.via }), [step.to]);
         link(controller, id, 'calls', this.at(step));
         if (!services.includes(id)) services.push(id);
@@ -221,13 +226,14 @@ class FlowBuilder {
       if (methods.length > 1) this.group(cards, id, 'users', methods.slice(1), `+${methods.length - 1} ${methods.length === 2 ? 'method' : 'methods'}`, 'Hide methods');
       for (const { from, step } of uses) link(id, card, step.kind === 'saves' ? 'saves, which runs' : step.kind, this.at({ from, line: step.line }));
     }
-    if (rest.length) this.group(cards, card, 'users', rest.slice(0, 30), `+${rest.length} more that use it`, 'Hide more that use it');
+    if (rest.length) this.group(cards, card, 'users', rest, `+${rest.length} more that use it`, 'Hide more that use it', 30);
   }
 
   /** Puts methods in a list under a card. */
-  group(cards, id, name, keys, closed, opened) {
-    for (const key of keys) cards[key] ??= this.card(key);
-    (cards[id].groups ??= []).push({ name, ids: keys, closed, opened });
+  group(cards, id, name, keys, closed, opened, first = Infinity) {
+    const shown = keys.slice(0, this.limit(`${id} ${name}`, first));
+    for (const key of shown) cards[key] ??= this.card(key);
+    (cards[id].groups ??= []).push({ name, ids: shown, closed, opened, more: keys.length - shown.length });
   }
 
   /** A saved model has no method in the app: its card shows the lines that save it. */
@@ -268,7 +274,7 @@ class FlowBuilder {
 
     for (const id of main) {
       const all = rows.get(id), changed = all.filter((key) => this.changed.has(key)), same = all.filter((key) => !this.changed.has(key));
-      const shown = [...changed, ...same.slice(0, Math.max(0, MAX_UNCHANGED - changed.length))];
+      const shown = [...changed, ...same.slice(0, Math.max(0, this.limit(id, MAX_UNCHANGED) - changed.length))];
       const put = (key) => { cards[key] ??= this.card(key); return key; };
       if (shown.length) {
         const types = new Set(shown.map((key) => this.type(this.source(key).linker.method(key).class)));

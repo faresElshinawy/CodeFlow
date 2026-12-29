@@ -8,7 +8,7 @@ const { callName, SCRIPT } = require('./linker');
 const MANY_FILES = 15; // from here on, a folder shows its subfolders as blocks
 const MOST_ON_MAP = 16;
 const MANY_LOOSE = 6; // more files than this beside the blocks get a block of their own
-const MAX_CARDS = 28, MAX_SIDE = 7, MAX_ROWS = 30, MAX_LINES = 40, MAX_IN_COLUMN = 7, MAX_LINKS = 32;
+const MAX_CARDS = 28, MAX_SIDE = 7, MAX_ROWS = 30, MAX_LINES = 200, MAX_IN_COLUMN = 7, MAX_LINKS = 32;
 const LOOSE = 'loose files';
 const ROOT = '.'; // the project folder itself
 const folderOf = (file) => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : ROOT);
@@ -17,13 +17,12 @@ const bare = (file) => file.split('/').at(-1).replace(/\.php$/, '');
 
 /** Links between files: Map("from|to" -> { from, to, kinds, at }). Naming a class is a weaker link than using it. */
 function fileLinks(linker) {
-  const links = new Map(), lines = new Map();
-  const line = (file, number) => { if (!lines.has(file)) lines.set(file, linker.files.get(file).text.split(/\r?\n/)); return (lines.get(file)[number - 1] ?? '').trim(); };
+  const links = new Map();
   const add = (from, to, kind, number) => {
     if (!to || from === to) return;
     const id = `${from}|${to}`, link = links.get(id) ?? { from, to, kinds: new Set(), at: [] };
     link.kinds.add(kind);
-    if (link.at.length < MAX_LINES && !link.at.some((one) => one[1] === number)) link.at.push([from, number, line(from, number)]);
+    if (!link.at.includes(number)) link.at.push(number);
     links.set(id, link);
   };
   for (const key of linker.keys()) {
@@ -121,6 +120,12 @@ class Explorer {
 
   get links() { return (this.all ??= fileLinks(this.linker)); }
 
+  /** The lines behind an arrow, with their text: [[file, number, text]]. */
+  lines(links) {
+    const all = links.flatMap(({ from, at }) => at.map((number) => [from, number])).slice(0, MAX_LINES), texts = new Map();
+    return all.map(([file, number]) => { if (!texts.has(file)) texts.set(file, this.linker.files.get(file).text.split(/\r?\n/)); return [file, number, (texts.get(file)[number - 1] ?? '').trim()]; });
+  }
+
   /** Folders and files to choose from. */
   places() {
     const files = [...this.linker.files.keys()], folders = new Set();
@@ -177,7 +182,7 @@ class Explorer {
         const node = `${column} ${link[other]}`; // a file can stand on both sides
         cards[node] = this.card(link[other]);
         columns[column].push(node);
-        links.push({ from: column ? file : node, to: column ? node : file, kind: [...link.kinds].join(', '), at: link.at });
+        links.push({ from: column ? file : node, to: column ? node : file, kind: [...link.kinds].join(', '), at: this.lines([link]), total: link.at.length });
       }
       const rest = list.slice(MAX_SIDE);
       if (rest.length) this.group(cards, file, name, rest.map((link) => link[other]), `+${rest.length} more ${many}`);
@@ -190,9 +195,9 @@ class Explorer {
   }
 
   group(cards, id, name, files, closed) {
-    const shown = files.slice(0, MAX_ROWS);
+    const shown = files.slice(0, this.builder.limit(`${id} ${name}`, MAX_ROWS));
     for (const file of shown) cards[`row ${file}`] ??= this.card(file);
-    (cards[id].groups ??= []).push({ name, ids: shown.map((file) => `row ${file}`), closed, opened: files.length > shown.length ? `Hide (the first ${shown.length} are shown)` : 'Hide' });
+    (cards[id].groups ??= []).push({ name, ids: shown.map((file) => `row ${file}`), closed, opened: 'Hide', more: files.length - shown.length });
   }
 
   /** @param changed only the changed files: a map of the changes */
@@ -217,7 +222,7 @@ class Explorer {
       if (from && to && from !== to) {
         const key = `${from}|${to}`, found = joined.get(key) ?? { from, to, kinds: new Set(), at: [], total: 0 };
         for (const kind of link.kinds) found.kinds.add(kind);
-        found.at.push(...link.at.slice(0, MAX_LINES - found.at.length)); found.total += link.at.length;
+        found.at.push(link); found.total += link.at.length;
         joined.set(key, found);
       } else if (from && !to) outside.get(from).uses.set(link.to, true);
       else if (to && !from) outside.get(to).users.set(link.from, true);
@@ -226,7 +231,7 @@ class Explorer {
     const weight = new Map([...nodes.keys()].map((name) => [name, 0]));
     for (const link of joined.values()) for (const name of [link.from, link.to]) weight.set(name, weight.get(name) + 1);
     const touched = (name) => nodes.get(name).some((file) => this.model.files.some((one) => one.path === file));
-    const all = [...nodes.keys()].sort((a, b) => touched(b) - touched(a) || (nodes.get(b).length > 1) - (nodes.get(a).length > 1) || weight.get(b) - weight.get(a)), shown = all.slice(0, MAX_CARDS);
+    const all = [...nodes.keys()].sort((a, b) => touched(b) - touched(a) || (nodes.get(b).length > 1) - (nodes.get(a).length > 1) || weight.get(b) - weight.get(a)), shown = all.slice(0, this.builder.limit('cards', MAX_CARDS));
 
     const cards = {};
     for (const name of shown) {
@@ -238,10 +243,10 @@ class Explorer {
     }
     const links = [...joined.values()].filter((link) => cards[link.from] && cards[link.to]).map((link) => ({ ...link, weight: link.total })).sort((a, b) => b.total - a.total);
     // Too many lines hide everything. The strongest stay, and the strongest one of every card.
-    const met = new Set(), strongest = links.length <= MAX_LINKS ? links : links.filter((link, index) => {
+    const met = new Set(), most = this.builder.limit('arrows', MAX_LINKS), strongest = links.length <= most ? links : links.filter((link, index) => {
       const fresh = !met.has(link.from) || !met.has(link.to);
       met.add(link.from).add(link.to);
-      return fresh || index < MAX_LINKS;
+      return fresh || index < most;
     });
     const drawn = layout(shown, strongest);
     const rest = all.length - shown.length;
@@ -250,10 +255,11 @@ class Explorer {
       up: direct ? `folder ${folder}` : folder !== ROOT ? `${changed ? 'changed' : 'folder'} ${folderOf(folder)}` : null,
       names, canName: true, labels: true, cards, columns: drawn.columns, middle: drawn.middle,
       note: [
-        rest > 0 && `${shown.length} of ${all.length} are drawn: first the changed ones and the folders, then those with the most links. "Draw a folder or file" finds the others.`,
+        rest > 0 && `${shown.length} of ${all.length} are drawn: first the changed ones and the folders, then those with the most links.`,
         strongest.length < links.length && `The ${strongest.length} strongest of ${links.length} arrows are drawn.`,
       ].filter(Boolean).join(' ') || null,
-      links: drawn.links.map(({ from, to, kinds, at, total, bends }) => ({ from, to, bends, at, kind: [...kinds].join(', '), label: total > 1 ? String(total) : null })),
+      more: [rest > 0 && { name: 'cards', text: `Draw all ${all.length}` }, strongest.length < links.length && { name: 'arrows', text: `Draw all ${links.length} arrows` }].filter(Boolean),
+      links: drawn.links.map(({ from, to, kinds, at, total, bends }) => ({ from, to, bends, at: this.lines(at), total, kind: [...kinds].join(', '), label: total > 1 ? String(total) : null })),
     };
   }
 

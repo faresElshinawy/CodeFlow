@@ -142,14 +142,15 @@ window.codeFlowDraw = (() => {
    * @param on { open: Set of opened folds, card(id), link(link), fold(name), badge(id) } - `badge` may add to the state line
    */
   const MOST_CHANGES = 4;
+  const moreButton = (on, name, text, fold) => el('button', { class: 'fold more', 'data-more': name, onclick: () => on.more?.(name, fold) }, text);
   const drawCards = (world, flow, on) => {
     const row = (id) => rowOf(flow, id, on);
-    const fold = (name, ids, closed, opened) => {
+    const fold = (name, ids, closed, opened, more = 0, all = name) => {
       if (!ids.length) return [];
       const open = on.open.has(name), touched = ids.some((id) => change(flow.cards[id]));
       return [
         el('button', { class: 'fold', 'data-fold': name, 'aria-expanded': String(open), onclick: () => on.fold(name) }, touched && !open && stateDot('changed'), open ? opened : closed),
-        open && el('div', { class: 'folded' }, ...ids.map(row)),
+        open && el('div', { class: 'folded' }, ...ids.map(row), more > 0 && moreButton(on, all, `Show ${more} more`, name)),
       ];
     };
     /** Changed steps always stand open: they are what one is looking for. Only the others are folded. */
@@ -159,7 +160,7 @@ window.codeFlowDraw = (() => {
       return [
         touched.length > 0 && el('div', { class: 'folded touched' }, ...touched.slice(0, MOST_CHANGES).map(row)),
         ...fold(`${id} changes`, rest, `+${rest.length} more ${rest.length === 1 ? 'change' : 'changes'}`, 'Hide more changes'),
-        ...fold(id, same, `+${count} unchanged ${name}`, `Hide unchanged ${name}`),
+        ...fold(id, same, `+${count} unchanged ${name}`, `Hide unchanged ${name}`, card.more),
       ];
     };
     const node = (id) => {
@@ -174,7 +175,7 @@ window.codeFlowDraw = (() => {
           card.missing && el('span', { class: 'state missing' }, `${card.missing} not found`),
           found && el('span', { class: 'state' }, stateDot(found.state), found.state, ...numbers(found.added, found.removed), badge)),
         ...steps(id, card),
-        ...(card.groups ?? []).flatMap((group) => fold(`${id} ${group.name}`, group.ids, group.closed, group.opened)));
+        ...(card.groups ?? []).flatMap((group) => fold(`${id} ${group.name}`, group.ids, group.closed, group.opened, group.more)));
     };
     const nodes = new Map(flow.columns.flat().map((id) => [id, flow.cards[id] ? node(id) : el('div', { class: 'node bend' })])), lines = svg('svg', { width: 1, height: 1 });
     world.append(...nodes.values(), lines); // the arrows come after the cards for the keyboard, and lie under them
@@ -202,8 +203,9 @@ window.codeFlowDraw = (() => {
         const shape = step.ask ? '6,1 94,1 99.500,50 94,99 6,99 0.500,50' : '1,1 99,1 99,99 1,99', head = el(open ? 'button' : 'div', { class: `ask ${step.loop ? 'loop' : ''}`, 'data-row': step.card, style: place(1), ...open }, svg('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, svg('polygon', { points: shape })), el('span', {}, step.ask ?? step.loop));
         const rows = (step.rows ?? []).map((one) => el('div', { class: 'branchrow', style: one.deep ? `padding-left: ${one.deep * 14}px` : null }, one.card ? rowOf(flow, one.card, on) : el('span', { class: `said ${one.bad ? 'bad' : ''}` }, one.text ?? one.leave)));
         box.append(head, el('div', { class: 'right', style: place(2) }, el('b', {}, step.loop ? step.word ?? 'each' : 'yes')),
-          el('div', { class: 'branch', style: place(3) }, rows.length > 0 && el('div', { class: 'folded' }, ...rows, step.more > 0 && el('span', { class: 'said' }, `and ${step.more} more`)), step.yes ? el('div', { class: `leave ${step.bad ? 'bad' : ''}` }, step.yes) : step.ask && el('span', { class: 'said' }, 'then it goes on below')));
-      } else if (step.card && !step.end) {
+          el('div', { class: 'branch', style: place(3) }, rows.length > 0 && el('div', { class: 'folded' }, ...rows, step.more > 0 && moreButton(on, step.name, `Show ${step.more} more`)), step.yes ? el('div', { class: `leave ${step.bad ? 'bad' : ''}` }, step.yes) : step.ask && el('span', { class: 'said' }, 'then it goes on below')));
+      } else if (step.more) box.append(el('div', { style: `${place(1)}; text-align: center` }, moreButton(on, step.name, `Show ${step.more} more steps`)));
+      else if (step.card && !step.end) {
         const card = flow.cards[step.card], found = change(card);
         box.append(el('button', { class: `step ${found ? `is-${found.state}` : ''}`, 'data-row': step.card, 'data-vscode-context': on.context?.(card, step.card), ...open, style: `${tone(card.type)}; ${place(1)}` },
           el('span', { class: 'kind' }, card.label ?? TYPES[card.type][0]), el('span', { class: 'name' }, card.name), el('span', { class: 'method' }, card.method), found && el('span', { class: 'state' }, stateDot(found.state), found.state, ...numbers(found.added, found.removed))));
@@ -233,7 +235,7 @@ window.codeFlowDraw = (() => {
       const a = centre(from), b = centre(to), target = open ?? (kind === 'back' ? from : to), found = kind !== 'back' && change(flow.cards[target]);
       box.append(el('button', { class: `call ${kind} ${b > a ? 'ltr' : 'rtl'}`, 'data-row': target, 'aria-label': `${flow.cards[from].name} ${kind === 'back' ? 'answers' : 'calls'} ${flow.cards[to].name}: ${text}${found ? `, ${found.state}` : ''}`, style: `left: ${Math.min(a, b)}px; width: ${Math.abs(a - b)}px; top: ${head + index * line}px`, onclick: () => on.card(target) }, el('span', {}, found && stateDot(found.state), text)));
     });
-    if (left) box.append(el('span', { class: 'said', style: `position: absolute; left: 0; top: ${height}px` }, `${left} more calls to other classes are not drawn.`));
+    if (left) { const button = moreButton(on, 'columns', `Show ${left} more ${left === 1 ? 'call' : 'calls'} to other classes`); button.style.cssText = `position: absolute; left: 0; top: ${height}px`; box.append(button); }
     world.append(box);
     Object.assign(world.style, { width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px` });
   };

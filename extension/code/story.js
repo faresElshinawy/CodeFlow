@@ -54,7 +54,7 @@ class Story {
       if (!yes.length && !no.length) return before; // it changes nothing that is shown
       return yes.length ? [...before, { ask: cut(text), rows: yes }, ...no] : [...before, { ask: `not (${cut(text)})`, rows: no }];
     });
-    return [...read(this.linker.method(key).method.outline ?? []), ...take(0, Infinity)];
+    return [...read(this.linker.outline(key)), ...take(0, Infinity)];
   }
 
   /** Several classes at one place: only one of them runs, or each of a list. An interface leads to the classes that fill it. */
@@ -83,13 +83,13 @@ class Story {
     }
     const last = items.at(-1)?.leave ? items.pop() : null;
     // A return on the way, without a condition, only hands a value to the lines below it.
-    const way = items.filter((item) => !item.leave);
-    const chart = way.slice(0, LONGEST).map((item) => {
+    const way = items.filter((item) => !item.leave), shown = way.slice(0, builder.limit('steps', LONGEST));
+    const chart = shown.map((item, index) => {
       if (!item.rows) return { card: item.card };
       const rows = this.flat(item.rows), leave = !item.loop && rows.at(-1)?.leave && !rows.at(-1).deep ? rows.pop() : null;
-      return { ...(item.loop ? { loop: item.loop, word: item.word } : { ask: item.ask, yes: leave?.leave, bad: leave?.bad }), rows: rows.slice(0, MOST_ROWS), more: Math.max(0, rows.length - MOST_ROWS) };
+      return { ...(item.loop ? { loop: item.loop, word: item.word } : { ask: item.ask, yes: leave?.leave, bad: leave?.bad }), rows: rows.slice(0, builder.limit(`rows ${index}`, MOST_ROWS)), more: Math.max(0, rows.length - builder.limit(`rows ${index}`, MOST_ROWS)), name: `rows ${index}` };
     });
-    return [{ start: route ? `${route.verb} ${route.uri}` : this.flow.title }, ...chart, ...(way.length > LONGEST ? [{ note: `${way.length - LONGEST} more steps are not drawn` }] : []), { end: last?.leave || 'done', bad: last?.bad }];
+    return [{ start: route ? `${route.verb} ${route.uri}` : this.flow.title }, ...chart, ...(way.length > shown.length ? [{ more: way.length - shown.length, name: 'steps' }] : []), { end: last?.leave || 'done', bad: last?.bad }];
   }
 
   /** Steps inside a branch, one per row, with how deep they stand. */
@@ -134,7 +134,7 @@ class Story {
         const to = actor(classOf(step.to), card), name = linker.method(step.to).method.name, later = step.kind === 'queues' || step.kind === 'triggers';
         call(from, to, later ? (step.after ? 'after commit' : step.kind === 'triggers' ? step.event.split('\\').at(-1) : 'queued') : name === SCRIPT ? 'includes' : callName(name), later ? 'queued' : '', card);
         if (linker.method(step.to).method.open) { // the interface hands it on to one of its classes: the changed ones, or all if they are few
-          const fills = linker.steps(step.to), few = fills.length <= 2 ? fills : fills.filter((one) => builder.changed.has(one.to));
+          const fills = linker.steps(step.to), few = fills.length <= 2 || builder.limit('columns', 0) ? fills : fills.filter((one) => builder.changed.has(one.to));
           for (const one of few) { const own = cardFor(one.to); call(to, actor(classOf(one.to), own), callName(linker.method(one.to).method.name), 'behind', own); }
         }
         const inside = !later && to && depth < deepest && !seen.has(step.to) && builder.isMain(step.to, start);
@@ -150,7 +150,7 @@ class Story {
 
     // Too many columns cannot be read. The main path, what is saved, queued and answered, and changed code come first.
     const worth = (id) => (id === 'route' || id === first || who.indexOf(id) < 4 ? 0 : cards[id].saved || ['job', 'response'].includes(cards[id].type) ? 1 : cards[id].key ? 2 : 3);
-    const kept = new Set([...who].sort((a, b) => worth(a) - worth(b)).slice(0, MOST_ACTORS)), drawn = calls.filter(([from, to]) => kept.has(from) && kept.has(to)).slice(0, MOST_CALLS);
+    const kept = new Set([...who].sort((a, b) => worth(a) - worth(b)).slice(0, builder.limit('columns', MOST_ACTORS))), drawn = calls.filter(([from, to]) => kept.has(from) && kept.has(to)).slice(0, builder.limit('columns', MOST_CALLS));
     return { who: who.filter((id) => kept.has(id)), calls: drawn, left: calls.length - drawn.length };
   }
 }
