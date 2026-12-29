@@ -19,6 +19,8 @@ class Ticks {
 
   has(part) { return this.all.has(part.hash); }
 
+  clear() { this.all.clear(); return this.store.update(KEY, []); }
+
   set(parts, on) {
     for (const { hash } of parts) { this.all.delete(hash); if (on) this.all.add(hash); }
     return this.store.update(KEY, [...this.all].slice(-MOST));

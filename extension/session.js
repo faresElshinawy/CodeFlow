@@ -71,8 +71,10 @@ class Session {
   list() {
     const { files, tests, listed, shared, other, otherFiles, changed } = this.model;
     const groups = new Map();
-    for (const feature of listed) groups.set(feature.group, [...(groups.get(feature.group) ?? []), { id: feature.id, title: feature.title, route: `${feature.route.verb} ${feature.route.uri}` }]);
-    const method = (key) => { const { owner, name, state, file } = changed.get(key); return { id: key, name: owner.startsWith('functions in ') ? `${name}()` : `${shortName(owner)}.${name}()`, state, path: file.path }; };
+    const method = (key) => { const one = changed.get(key), { owner, name, state, file } = one; one.count ??= count(diffRows(one.oldText, one.newText)); return { id: key, name: owner.startsWith('functions in ') ? `${name}()` : `${shortName(owner)}.${name}()`, state, path: file.path, ...one.count }; };
+    const inFeature = new Map();
+    for (const [key, by] of this.model.users) for (const { feature, depth } of by) inFeature.set(feature, [...(inFeature.get(feature) ?? []), { key, depth }]);
+    for (const feature of listed) groups.set(feature.group, [...(groups.get(feature.group) ?? []), { id: feature.id, title: feature.title, changes: (inFeature.get(feature) ?? []).sort((a, b) => a.depth - b.depth).map(({ key }) => method(key)), route: `${feature.route.verb} ${feature.route.uri}` }]);
     return {
       from: this.from, tests,
       files: files.map((file, id) => ({ id, path: file.path, state: file.state, broken: Boolean(file.broken), ...(file.binary ? {} : count(this.rows(file))) })),
@@ -123,6 +125,15 @@ class Session {
     this.notes.add({ path: place, side, line, text, body });
     this.notes.follow((one, which) => this.textOf(one, which));
     this.review();
+  }
+
+  /** Deletes all notes, all ticks or both. */
+  forget({ notes, ticks }) { if (notes) this.notes.clear(); if (ticks) this.ticks.clear(); if (this.model) this.review(); }
+
+  /** Is this method, or everything in this file, ticked? */
+  isTicked({ key, file }) {
+    const parts = key ? this.parts.flat().filter((part) => part.key === key) : this.parts[file] ?? [];
+    return parts.length > 0 && parts.every((part) => this.ticks.has(part));
   }
 
   changeNote(id, body) { if (body === undefined) this.notes.remove(id); else if (typeof body === 'string') this.notes.edit(id, body); this.review(); }

@@ -1,0 +1,126 @@
+// The lists in VS Code's side bar. They are VS Code's own trees, so the keyboard and screen readers work as everywhere else.
+
+const vscode = require('vscode');
+
+const MANY = 60; // more features than this start closed
+const FEW = 40; // up to so many changes stand open under their features
+const amount = (number, name) => `${number} ${name}${number === 1 ? '' : 's'}`;
+const lines = ({ added = 0, removed = 0 }) => [added && `+${added}`, removed && `−${removed}`].filter(Boolean).join(' ');
+const ICONS = { new: ['diff-added', 'gitDecoration.addedResourceForeground'], changed: ['diff-modified', 'gitDecoration.modifiedResourceForeground'], deleted: ['diff-removed', 'gitDecoration.deletedResourceForeground'], done: ['pass-filled', 'testing.iconPassed'] };
+
+/** One section: a tree of items { label, icon, color, description, tooltip, spoken, go, children, closed }. */
+class Section {
+  constructor(id, about) {
+    this.about = about;
+    this.changed = new vscode.EventEmitter();
+    this.onDidChangeTreeData = this.changed.event;
+    this.view = vscode.window.createTreeView(id, { treeDataProvider: this, showCollapseAll: id === 'codeFlow.list' });
+    this.show([]);
+  }
+
+  show(top, { message, description } = {}) {
+    this.items = new Map(); this.top = [];
+    const add = (item, parent) => { const id = `${parent ?? ''}/${item.id}`; this.items.set(id, { ...item, parent, kids: (item.children ?? []).map((child) => add(child, id)) }); return id; };
+    this.top = top.map((item) => add(item));
+    this.view.message = message ?? (top.length ? this.about : undefined);
+    this.view.description = description;
+    this.changed.fire();
+  }
+
+  getChildren(id) { return id ? this.items.get(id)?.kids ?? [] : this.top; }
+  getParent(id) { return this.items.get(id)?.parent; }
+
+  getTreeItem(id) {
+    const { label, icon, color, description, tooltip, spoken, go, kids, closed } = this.items.get(id) ?? { label: '', kids: [] };
+    const { None, Collapsed, Expanded } = vscode.TreeItemCollapsibleState;
+    return Object.assign(new vscode.TreeItem(label, !kids.length ? None : closed ? Collapsed : Expanded), {
+      id, description, tooltip: tooltip ?? label, accessibilityInformation: { label: spoken ?? [label, description].filter(Boolean).join(', ') },
+      iconPath: icon && new vscode.ThemeIcon(icon, color && new vscode.ThemeColor(color)),
+      contextValue: this.items.get(id)?.menu ? `${this.items.get(id).menu.kind}` : undefined,
+      ...(go && { command: { command: 'codeFlow.pick', title: 'Show in the diagram', arguments: [go] } }),
+    });
+  }
+
+  /** Marks the item for an id of the diagram, without taking the focus. */
+  select(pick) {
+    const [id] = [...this.items].find(([, item]) => item.go?.id === pick && !item.go.change) ?? [];
+    if (id && this.view.visible) this.view.reveal(id, { select: true, focus: false }).then(undefined, () => {});
+  }
+
+  dispose() { this.view.dispose(); this.changed.dispose(); }
+}
+
+class SideBar {
+  constructor() {
+    this.sections = {
+      list: new Section('codeFlow.list'),
+      shared: new Section('codeFlow.shared', 'Changed code that more than three features use.'),
+      other: new Section('codeFlow.other', 'Changed code that no route reaches.'),
+      files: new Section('codeFlow.files'),
+      notes: new Section('codeFlow.notes'),
+    };
+    this.clear();
+  }
+
+  get all() { return Object.values(this.sections); }
+  get visible() { return this.all.some((section) => section.view.visible); }
+  onDidChangeVisibility(listener) { return vscode.Disposable.from(...this.all.map((section) => section.view.onDidChangeVisibility(listener))); }
+
+  clear() { this.list = null; this.review = null; for (const section of this.all) section.show([]); this.sections.list.view.badge = undefined; }
+
+  /** What to say when the list is empty. */
+  state(name) { vscode.commands.executeCommand('setContext', 'codeFlow.state', name); }
+
+  /** Listens to the same messages as the diagram. */
+  hear(message) {
+    const { view } = this.sections.list;
+    if (message.type === 'busy') { if (message.on && !this.list) view.message = 'Reading the project…'; }
+    else if (message.type === 'failed') view.message = `The changes could not be read: ${message.text}`;
+    else if (message.type === 'list') { this.list = message.list; this.problem = message.problem?.text; } // `review` follows at once
+    else if (message.type === 'review' && this.list) { this.review = message; this.build(); }
+  }
+
+  build() {
+    const { list, review } = this, ticked = new Set(review.methods), done = new Set(review.features), { list: main, shared, other, files, notes } = this.sections;
+    const state = (kind, reviewed) => { const [icon, color] = ICONS[reviewed ? 'done' : kind]; return { icon, color }; };
+    const method = (one, go) => ({ id: one.id, label: one.name, ...state(one.state, ticked.has(one.id)), description: lines(one), tooltip: `${one.name}\n${one.path}\n${one.state}, ${lines(one)}`, spoken: `${one.name}, ${one.state}, ${one.added} lines added, ${one.removed} removed, ${ticked.has(one.id) ? 'reviewed' : 'not reviewed'}`, go, menu: { kind: 'change', card: one.id, key: one.id, flow: one.state === 'deleted' ? null : `method ${one.id}` } });
+    const alone = (one, page) => (one.state === 'deleted' ? { id: page, method: one.id } : { id: `method ${one.id}`, change: one.id });
+
+    const total = list.groups.reduce((sum, group) => sum + group.features.length, 0);
+    const few = list.groups.flatMap((group) => group.features).reduce((sum, feature) => sum + feature.changes.length, 0) <= FEW;
+    main.show(list.groups.map(({ name, features }) => ({
+      id: name, label: name, icon: 'symbol-class', description: amount(features.length, 'feature'), closed: total > MANY,
+      children: features.map((feature) => {
+        const left = feature.changes.filter((one) => !ticked.has(one.id)).length, all = feature.changes.length;
+        return {
+          id: feature.id, label: feature.title, ...(done.has(feature.id) ? state('changed', true) : { icon: 'type-hierarchy-sub' }), closed: !few, go: { id: feature.id },
+          description: !left ? 'reviewed' : left < all ? `${left} of ${amount(all, 'change')} left` : amount(all, 'change'), tooltip: `${feature.title}\n${feature.route}`,
+          spoken: `${feature.title}, ${feature.route}, ${amount(all, 'change')}, ${left} not reviewed`, children: feature.changes.map((one) => method(one, { id: feature.id, change: one.id })),
+        };
+      }),
+    })), { message: this.problem, description: list.from === 'HEAD' ? 'uncommitted' : 'with the last commit' });
+
+    shared.show(list.shared.map((one) => ({ ...method(one, alone(one, 'shared')), description: `${lines(one)}  in ${amount(one.features.length, 'feature')}`, closed: true, children: one.features.map((feature) => ({ id: feature.id, label: feature.title, icon: 'type-hierarchy-sub', description: feature.group, go: { id: feature.id, change: one.id } })) })), { description: String(list.shared.length) });
+    const file = (id) => {
+      const one = list.files[id], { names, of } = review.open[id], parts = one.path.split('/');
+      return { id: one.path, label: parts.at(-1), ...state(one.state, !names.length), description: `${lines(one)}  ${parts.slice(0, -1).join('/')}`, tooltip: `${one.path}\n${of - names.length} of ${of} parts reviewed`, spoken: `${one.path}, ${one.state}, ${one.added ?? 0} lines added, ${one.removed ?? 0} removed, ${of - names.length} of ${of} parts reviewed`, go: { id: 'files', file: id }, menu: { kind: 'change', file: id, version: review.version, flow: one.path.endsWith('.php') && one.state !== 'deleted' ? `file ${one.path}` : null } };
+    };
+    other.show([...list.other.map((one) => method(one, alone(one, 'other'))), ...list.otherFiles.map(file)], { description: String(list.other.length + list.otherFiles.length) });
+    files.show(list.files.map((_, id) => file(id)), { description: String(list.files.length) });
+    notes.show(review.notes.map((note) => ({ id: note.id, label: note.body.split('\n')[0], icon: note.lost ? 'warning' : 'note', description: `${note.path.split('/').at(-1)}:${note.line}`, tooltip: `${note.path}:${note.line}\n${note.body}`, go: { note: note.id }, menu: { kind: 'note', note: note.id } })), { description: String(review.notes.length) });
+
+    const open = review.open.filter((one) => one.names.length).length;
+    this.state(list.files.length ? (total ? 'list' : 'noFeatures') : 'empty');
+    main.view.badge = open ? { value: open, tooltip: `${amount(open, 'changed file')} not reviewed` } : undefined;
+  }
+
+  /** What a right-click in a list is about. */
+  menuOf(id) { return this.all.map((section) => section.items.get(id)?.menu).find(Boolean); }
+
+  /** Marks what the diagram shows. */
+  select(id) { this.sections.list.select(id); }
+
+  dispose() { for (const section of this.all) section.dispose(); }
+}
+
+module.exports = { SideBar };
