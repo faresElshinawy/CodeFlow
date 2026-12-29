@@ -70,9 +70,24 @@ To update: `git pull`, `python pack.py`, then the last command with `--force`, a
 
 Open a change and click **Whole file**. There you find **Stage** and **Discard…**. Discard asks first and says how many lines you lose. What you have staged stays.
 
-### Look at your last commit
+### Look at a commit or a whole branch
 
-Everything committed already? Choose **Last commit and uncommitted** at the top of the diagram.
+The menu at the top of the diagram says what you are looking at. Choose:
+
+| Choice | It shows |
+|---|---|
+| Uncommitted changes | What you have changed since the last commit |
+| Last commit and uncommitted | The same, and your last commit |
+| A commit… | One commit. Search by message, author or ID, or paste any commit ID or tag |
+| A branch… | Everything that was committed on a branch since it left another one, such as `develop` |
+
+![The search box for a commit](docs/commit.png)
+
+- "Open file" and "Open diff" show the file as it was in that commit. If it is still the same, the file on your disk opens, so that you can edit it.
+- A tick counts for the same change everywhere. What you have ticked in a commit is also ticked when you look at its branch.
+- A note belongs to the commit or branch it was written on.
+- Stage and Discard work only with "Uncommitted changes".
+- A merge is compared with the branch that it was merged into.
 
 ## Draw any code
 
@@ -137,7 +152,6 @@ A first look at a very large project takes a few seconds. After that, only chang
 
 ## What comes next
 
-- [ ] Any commit or branch, by picking it or typing its ID
 - [ ] Other drawings: flowchart, sequence diagram and map. The [design page](design/mockup.html) shows how they will look
 
 ## Work on it

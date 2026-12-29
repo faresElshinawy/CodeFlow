@@ -319,12 +319,12 @@ test('a note on a removed line, and notes that make no sense', async () => {
 
 const { discard, stage } = require('../extension/review/gitActions');
 /** Plays VS Code's Git support, with the same commands that it uses. */
-const act = async (work, folder, name, { from = 'HEAD', agree = true, isUnsaved = () => false } = {}) => {
+const act = async (work, folder, name, { from = 'HEAD', kind = 'now', agree = true, isUnsaved = () => false } = {}) => {
   const repository = new Repository(folder), { changes, model } = await read(folder, from), asked = [], done = [];
   const code = { status: async () => {}, add: async (files) => { done.push('add'); git(folder, 'add', '--', ...files); }, clean: async (files) => { done.push('clean'); for (const one of files) git(folder, 'ls-files', '--error-unmatch', '--', one) && git(folder, 'checkout', '-q', '--', one); } };
   const file = model.files.find((one) => one.path === name);
   file.rows ??= diffRows(file.oldText ?? '', file.newText ?? '');
-  const no = await work({ git: code, repository, file, from, isUnsaved, confirm: async (title, text, button) => { asked.push(`${title} ${text} ${button}`); return agree; } });
+  const no = await work({ git: code, repository, file, kind, isUnsaved, confirm: async (title, text, button) => { asked.push(`${title} ${text} ${button}`); return agree; } });
   return { no, asked, done, changes };
 };
 
@@ -349,7 +349,7 @@ test('discard keeps the staged part, and counts only what is lost', async () => 
 
 test('discard is refused when it would do nothing or lose unsaved text', async () => {
   const { folder } = await twoChanges();
-  assert.match((await act(discard, folder, SERVICE, { from: 'HEAD', isUnsaved: () => true })).no, /not saved/);
+  assert.match((await act(discard, folder, SERVICE, { isUnsaved: () => true })).no, /not saved/);
   let calls = 0;
   const typed = await act(discard, folder, SERVICE, { isUnsaved: () => calls++ > 0 }); // typed while the question was open
   assert.match(typed.no, /in the meantime/);
@@ -359,7 +359,7 @@ test('discard is refused when it would do nothing or lose unsaved text', async (
   assert.match(no, /Unstage it first/);
   assert.deepEqual([asked, done], [[], []]);
   git(folder, 'commit', '-qm', 'x');
-  const committed = await act(discard, folder, SERVICE, { from: 'HEAD^' });
+  const committed = await act(discard, folder, SERVICE, { from: 'HEAD^', kind: 'last' });
   assert.match(committed.no, /Uncommitted changes/);
   assert.deepEqual(committed.done, []);
 });
@@ -407,6 +407,106 @@ test('code that is half typed keeps its last good links', async () => {
   await one.refresh(0);
   assert.equal(one.model.changed.size, methods);
   assert.ok(one.list().files[0].broken);
+});
+
+// ---------- any commit or branch ----------
+/** A shop with history: first commit, a feature branch with two commits, a change on the main branch, and a merge. */
+const history = () => {
+  const folder = shop(), commit = (text) => { git(folder, 'add', '-A'); git(folder, 'commit', '-qm', text); return git(folder, 'rev-parse', 'HEAD').trim(); };
+  git(folder, 'branch', '-M', 'main');
+  const first = git(folder, 'rev-parse', 'HEAD').trim();
+  git(folder, 'switch', '-qc', 'feature/cancel');
+  write(folder, after); const second = commit('Change the service');
+  change(folder, SERVICE, "'pruned'", "'gone'"); const third = commit('Prune more');
+  git(folder, 'switch', '-q', 'main'); write(folder, { 'docs/orders.yaml': 'orders: 9\n', 'docs/more.yaml': 'x\n' }); commit('Docs');
+  git(folder, 'merge', '-q', '-X', 'ours', '-m', 'Merge it', 'feature/cancel'); const merge = git(folder, 'rev-parse', 'HEAD').trim();
+  return { folder, first, second, third, merge };
+};
+const names = (folder, ...range) => git(folder, 'diff', '--name-only', ...range).trim().split('\n').sort();
+const shownFiles = (one) => [...one.model.files.map((file) => file.path)].sort();
+const withoutTests = (files) => files.filter((file) => !file.startsWith('tests/'));
+
+test('one commit shows exactly what that commit changed, whatever is on disk', async () => {
+  const { folder, second, third, merge, first } = history(), { session: one } = session(folder);
+  fs.writeFileSync(path.join(folder, SERVICE), '<?php // something else entirely');
+  one.compare = { kind: 'commit', commit: second };
+  await one.refresh(0);
+  assert.deepEqual(shownFiles(one), withoutTests(names(folder, `${second}^1`, second)));
+  assert.ok(one.model.changed.has(CANCEL));
+  assert.ok(one.model.linker.method(CANCEL), 'the code of the commit is linked, not that on disk');
+  assert.match(one.list().compare.label, /^Commit [0-9a-f]{7,}: Change the service$/);
+  one.compare = { kind: 'commit', commit: third };
+  await one.refresh(0);
+  assert.deepEqual([...one.model.changed.keys()], ['app\\services\\orderservice::prune']);
+  one.compare = { kind: 'commit', commit: merge }; // against its first parent
+  await one.refresh(0);
+  assert.deepEqual(shownFiles(one), withoutTests(names(folder, `${merge}^1`, merge)));
+  one.compare = { kind: 'commit', commit: first }; // against an empty project
+  await one.refresh(0);
+  assert.ok(one.model.files.length > 10 && one.model.files.every((file) => file.state === 'new'));
+});
+
+test('a branch shows what it changed since it left the other one', async () => {
+  const { folder } = history(), { session: one } = session(folder);
+  git(folder, 'branch', 'before-merge', 'main^1');
+  one.compare = { kind: 'branch', branch: 'feature/cancel', base: 'before-merge' };
+  await one.refresh(0);
+  assert.deepEqual(shownFiles(one), withoutTests(names(folder, 'before-merge...feature/cancel')));
+  assert.ok(!shownFiles(one).includes('docs/more.yaml'), 'that was changed on the other branch');
+  assert.equal(one.list().compare.label, 'feature/cancel, since before-merge');
+});
+
+test('a branch that is gone gives a message, and the next choice works', async () => {
+  const { folder } = history(), { sent, session: one } = session(folder);
+  one.compare = { kind: 'branch', branch: 'no-such', base: 'main' };
+  await one.refresh(0);
+  assert.match(last(sent, 'failed').text, /The branch no-such is not there any more/);
+  one.compare = { kind: 'now' };
+  await one.refresh(0);
+  assert.equal(one.list().compare.kind, 'now');
+});
+
+test('a typed name is only ever a commit, tag or branch', async () => {
+  const { folder, first } = history(), repository = new Repository(folder);
+  git(folder, 'tag', 'v1', first);
+  for (const good of [first, first.slice(0, 8), 'v1', ' v1 ']) assert.equal(await repository.id(good), first, good);
+  assert.match(await repository.id('feature/cancel'), /^[0-9a-f]{40}$/);
+  for (const bad of ['', '   ', '--help', '--all', '-1', 'nothing', 'v1 v1', 'main:composer.json', "x'; rm -rf /", '\0', undefined, 7]) assert.equal(await repository.id(bad), null, String(bad));
+});
+
+test('the lists to choose from', async () => {
+  const { folder, merge } = history(), repository = new Repository(folder), commits = await repository.commits();
+  assert.deepEqual([commits[0].id, commits[0].subject, commits[0].merge], [merge, 'Merge it', true]);
+  assert.equal(commits.length, 5);
+  assert.deepEqual((await repository.branches()).map(({ name, current }) => [name, current]).sort(), [['feature/cancel', false], ['main', true]]);
+});
+
+test('stage and discard are off for a commit, ticks count for the same change everywhere', async () => {
+  const { folder, third } = history(), { sent, session: one } = session(folder);
+  one.compare = { kind: 'commit', commit: third };
+  await one.refresh(0);
+  one.answer({ type: 'file', id: 0, version: one.turn });
+  assert.match(last(sent, 'file').file.refusal, /Uncommitted changes/);
+  one.answer({ type: 'tick', method: 'app\\services\\orderservice::prune', on: true });
+  git(folder, 'branch', 'start', `${third}^1`);
+  one.compare = { kind: 'branch', branch: 'feature/cancel', base: 'start' };
+  await one.refresh(0);
+  assert.ok(last(sent, 'review').methods.includes('app\\services\\orderservice::prune'));
+});
+
+test('a note on a commit stays with that commit', async () => {
+  const { folder, third } = history(), { sent, session: one } = session(folder);
+  change(folder, SERVICE, 'class OrderService', '// one\nclass OrderService');
+  one.compare = { kind: 'commit', commit: third };
+  await one.refresh(0);
+  const line = one.model.files[0].newText.split('\n').findIndex((text) => text.includes("'gone'")) + 1;
+  one.answer({ type: 'note', file: 0, version: one.turn, side: 'new', line, body: 'in the commit' });
+  assert.equal(last(sent, 'review').notes[0].file, 0);
+  one.compare = { kind: 'now' };
+  await one.refresh(0);
+  const [note] = last(sent, 'review').notes;
+  assert.deepEqual([note.line, note.lost, note.file, note.at], [line, false, -1, third]);
+  assert.match(one.notes.asText(), new RegExp(`\\(in commit ${third.slice(0, 9)}\\)`));
 });
 
 // ---------- projects that are not laid out like Laravel ----------

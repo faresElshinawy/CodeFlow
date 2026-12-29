@@ -13,13 +13,13 @@ function nearest(lines, text, line) {
 }
 
 class Notes {
-  /** A note: { id, path, side: 'new' | 'old', line, text, body, lost } */
+  /** A note: { id, path, side: 'new' | 'old', line, text, body, lost, at }. `at` is the version it was written on, see compare.js */
   constructor(store) { this.store = store; this.all = store.get(KEY, []); }
 
   save() { return this.store.update(KEY, this.all); }
 
-  add({ path, side, line, text, body }) {
-    const note = { id: randomUUID(), path, side, line, text: text.trim(), body: body.trim().slice(0, LONGEST), lost: false };
+  add({ path, side, line, text, body, at = null }) {
+    const note = { id: randomUUID(), path, side, line, text: text.trim(), body: body.trim().slice(0, LONGEST), lost: false, at };
     if (!note.body) return null;
     this.all.push(note);
     this.save();
@@ -39,9 +39,10 @@ class Notes {
   clear() { this.all = []; this.save(); }
 
   /** Moves every note to the nearest line with its text. @param textOf (path, side) -> the file's text, or undefined if not known */
-  follow(textOf) {
+  follow(textOf, version = null) {
     let moved = false;
     for (const note of this.all) {
+      if ((note.at ?? null) !== version) continue; // it belongs to another version
       const text = textOf(note.path, note.side);
       if (text === undefined) continue;
       const lines = toLines(text), best = nearest(lines, note.text, note.line), lost = !best;
@@ -54,7 +55,7 @@ class Notes {
   /** All notes as text, to paste into a message. */
   asText() {
     return [...this.all].sort((a, b) => (a.path === b.path ? a.line - b.line : a.path < b.path ? -1 : 1))
-      .map((note) => `${note.path}:${note.line}${note.side === 'old' ? ' (before the change)' : ''}${note.lost ? ' (this line has changed since)' : ''}\n> ${note.text}\n${note.body}`).join('\n\n');
+      .map((note) => `${note.path}:${note.line}${note.at ? ` (in ${note.at.startsWith('branch ') ? note.at : `commit ${note.at.slice(0, 9)}`})` : ''}${note.side === 'old' ? ' (before the change)' : ''}${note.lost ? ' (this line has changed since)' : ''}\n> ${note.text}\n${note.body}`).join('\n\n');
   }
 }
 

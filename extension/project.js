@@ -7,8 +7,19 @@ const { Session } = require('./session');
 const { isRead } = require('./code/files');
 const { EditorNotes } = require('./review/editorNotes');
 const { stage, discard } = require('./review/gitActions');
+const { NOW, resolve } = require('./compare');
+const { pickCommit, pickBranch } = require('./pick');
 
-const OLD = 'code-flow-before'; // the scheme of files as they were
+const OLD = 'code-flow-before', THEN = 'code-flow-commit'; // files before a change, and as they are in a commit
+const texts = new Map(); // what these files hold, by address
+/** An address for a text that is not on disk. The text is part of it, so an open editor never shows another one. */
+function keep(scheme, file, text) {
+  const uri = vscode.Uri.from({ scheme, path: `/${file}`, query: createHash('sha1').update(text).digest('hex') });
+  texts.delete(uri.toString()); texts.set(uri.toString(), text);
+  if (texts.size > 300) texts.delete(texts.keys().next().value);
+  return uri;
+}
+const textOf = (uri) => texts.get(uri.toString()) ?? 'This version is not in memory any more. Open it again from Code Flow.';
 
 async function gitApi() {
   const git = vscode.extensions.getExtension('vscode.git');
@@ -47,26 +58,44 @@ async function openProject(context, folder, sideBar) {
   const excluded = () => { const own = vscode.workspace.getConfiguration('codeFlow', folder.uri).get('exclude'); return Array.isArray(own) ? own.filter((one) => typeof one === 'string' && one.trim()) : []; };
   session.index.exclude = excluded();
   const uri = (file) => vscode.Uri.joinPath(folder.uri, file);
-  const before = (change) => vscode.Uri.from({ scheme: OLD, path: `/${change.oldPath}`, query: createHash('sha1').update(change.oldText ?? '').digest('hex') });
+  const before = (change) => keep(OLD, change.oldPath, change.oldText ?? '');
+  /** The newer side: the file on disk, or its text in the commit that is shown. The same text on disk is better: it can be edited. */
+  const now = async (file) => {
+    if (!session.versions?.to) return uri(file);
+    const text = session.textOf(file, 'new') ?? (await session.repository.fileAt(session.versions.to, file));
+    const disk = await vscode.workspace.fs.readFile(uri(file)).then((found) => Buffer.from(found).toString('utf8'), () => null);
+    const found = text == null || disk?.replace(/\r\n/g, '\n') === text.replace(/\r\n/g, '\n') ? uri(file) : keep(THEN, file, text);
+    shown.set(file, found);
+    editorNotes.show(session.notes.all);
+    return found;
+  };
+  const shown = new Map(); // the files of a commit that were opened
   const at = (line) => ({ selection: new vscode.Range(line - 1, 0, line - 1, 0), viewColumn: beside(), preview: true });
 
-  const open = async (place) => vscode.window.showTextDocument(place.change && (place.old || place.change.state === 'deleted') ? before(place.change) : uri(place.path), at(place.line));
+  /** A note can belong to a commit that is not shown now. */
+  const noted = async ({ at: version, path: file, old }) => {
+    const { to, from } = await resolve(session.repository, version.startsWith('branch ') ? { ...session.compare, kind: 'branch', branch: version.slice(7), base: session.compare.base ?? version.slice(7) } : { kind: 'commit', commit: version });
+    return keep(THEN, file, (await session.repository.fileAt(old ? from : to, file)) ?? '');
+  };
+  const open = async (place) => vscode.window.showTextDocument(place.at && place.at !== session.version ? await noted(place) : place.change && (place.old || place.change.state === 'deleted') ? before(place.change) : await now(place.path), at(place.line));
   const compare = async ({ change, line, path: file }) => {
     if (!change) return;
     if (change.state === 'new') return open({ path: file, line, change });
     if (change.state === 'deleted') return open({ path: file, line, change });
-    await vscode.commands.executeCommand('vscode.diff', before(change), uri(change.path), `${path.basename(change.path)} (before and now)`, at(line));
+    await vscode.commands.executeCommand('vscode.diff', before(change), await now(change.path), `${path.basename(change.path)} (${session.versions.to ? session.versions.label : 'before and now'})`, at(line));
   };
 
   const editorNotes = new EditorNotes({
     uriOf: (note) => {
-      if (note.side === 'new') return uri(note.path);
+      if ((note.at ?? null) !== session.version) return null;
+      if (note.side === 'new') return session.versions.to ? shown.get(note.path) ?? null : uri(note.path);
       const change = session.model?.files.find((file) => file.oldPath === note.path);
       return change ? before(change) : null; // the old text is only known while the file is changed
     },
     fileOf: (document) => {
       const inside = document.scheme === 'file' ? path.relative(root, document.fsPath).split(path.sep).join('/') : document.path.slice(1), side = document.scheme === OLD ? 'old' : 'new';
-      return ['file', OLD].includes(document.scheme) && session.model?.files.some((file) => (side === 'old' ? file.oldPath : file.path) === inside) ? { path: inside, side } : null;
+      if (document.scheme === 'file' && session.versions?.to) return null; // the list is about a commit, not about the files on disk
+      return ['file', OLD, THEN].includes(document.scheme) && session.model?.files.some((file) => (side === 'old' ? file.oldPath : file.path) === inside) ? { path: inside, side } : null;
     },
     add: (note) => session.addNote(note), edit: (id, body) => session.changeNote(id, body),
   });
@@ -79,7 +108,7 @@ async function openProject(context, folder, sideBar) {
     const repository = git?.getRepository(folder.uri);
     if (!file || !repository) return;
     try {
-      const no = await work({ git: repository, repository: session.repository, file, from: session.from, confirm: project.confirm, isUnsaved: (full) => vscode.workspace.textDocuments.some((document) => document.isDirty && path.relative(document.uri.fsPath, full) === '') });
+      const no = await work({ git: repository, repository: session.repository, file, kind: session.compare.kind, confirm: project.confirm, isUnsaved: (full) => vscode.workspace.textDocuments.some((document) => document.isDirty && path.relative(document.uri.fsPath, full) === '') });
       if (no) vscode.window.showWarningMessage(`Code Flow: ${no}`);
     } catch (error) { vscode.window.showErrorMessage(`Git refused: ${error.stderr || error.message}`); }
     return session.refresh(0);
@@ -91,7 +120,7 @@ async function openProject(context, folder, sideBar) {
     if (message.type === 'picked') return sideBar.select(message.id);
     if (message.type === 'showList') return vscode.commands.executeCommand('codeFlow.list.focus');
     if (message.type === 'refresh') return session.refresh(0);
-    if (message.type === 'from') { session.from = message.id === 'last' ? 'HEAD^' : 'HEAD'; return session.refresh(0); }
+    if (message.type === 'from') return project.compare(message.id);
     if (message.type === 'choose') return choose(project);
     if (message.type === 'stage') return change(stage, message);
     if (message.type === 'discard') return change(discard, message);
@@ -112,6 +141,14 @@ async function openProject(context, folder, sideBar) {
     copy: (text) => vscode.env.clipboard.writeText(text),
 
     sendColors() { project.panel?.webview.postMessage({ type: 'colors', colors: cleanColors(vscode.workspace.getConfiguration('codeFlow').get('colors')) }); },
+
+    /** Changes what is compared. @param kind now, last, commit or branch. The last two ask which one. */
+    async compare(kind) {
+      const chosen = kind === 'commit' ? await pickCommit(session.repository) : kind === 'branch' ? await pickBranch(session.repository) : { ...NOW, kind: kind === 'last' ? 'last' : 'now' };
+      if (!chosen) { project.panel?.webview.postMessage({ type: 'compare', compare: session.model ? session.list().compare : { kind: 'now' } }); return; } // nothing chosen: the menu goes back
+      return project.compareWith(chosen);
+    },
+    compareWith(chosen) { session.compare = chosen; return session.refresh(0); },
 
     /** Opens the diagram, or brings it to the front. */
     async show() {
@@ -136,7 +173,10 @@ async function openProject(context, folder, sideBar) {
   };
 
   /** Nobody looks: then nothing is read until somebody does. */
-  const refresh = () => { if (project.panel || sideBar.visible) session.refresh(); else project.stale = true; };
+  const refresh = () => {
+    if (session.compare.kind === 'commit') return; // a commit never changes
+    if (project.panel || sideBar.visible) session.refresh(); else project.stale = true;
+  };
   watched.push(vscode.workspace.onDidSaveTextDocument((document) => { if (document.uri.fsPath.startsWith(root + path.sep)) refresh(); }));
   // Git's own events wait until the window is in front. Changes from another program should not.
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, '**/*'));
@@ -168,4 +208,4 @@ async function choose(project) {
   if (picked) return project.go({ id: picked.id });
 }
 
-module.exports = { openProject, choose, OLD };
+module.exports = { openProject, choose, textOf, OLD, THEN };

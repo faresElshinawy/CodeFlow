@@ -11,10 +11,14 @@
   /** Tells a screen reader what happened, without moving the focus. */
   const say = (text) => { $('#say').textContent = text; };
 
+  /** The menu at the top. A commit or branch that is shown stands in it with its name. */
+  const compareOptions = ({ kind, label }) => [['now', 'Uncommitted changes'], ['last', 'Last commit and uncommitted'], ...(['commit', 'branch'].includes(kind) ? [['shown', label]] : []), ['commit', kind === 'commit' ? 'Another commit…' : 'A commit…'], ['branch', kind === 'branch' ? 'Another branch…' : 'A branch…']].map(([value, text]) => el('option', { value }, text));
+  const showCompare = (compare) => { $('#from').replaceChildren(...compareOptions(compare)); $('#from').value = ['now', 'last'].includes(compare.kind) ? compare.kind : 'shown'; $('#from').title = [compare.label, compare.detail].filter(Boolean).join('\n'); };
+
   $('#app').replaceWith(
     el('header', {}, el('h1', {}, 'Code Flow'), el('button', { id: 'showList', onclick: () => ask({ type: 'showList' }) }, 'Show list'),
       el('label', {}, el('span', { class: 'hidden' }, 'What to compare'), el('select', { id: 'from', onchange: (event) => ask({ type: 'from', id: event.target.value }) },
-        el('option', { value: 'now' }, 'Uncommitted changes'), el('option', { value: 'last' }, 'Last commit and uncommitted'))),
+        ...compareOptions({ kind: 'now' }))),
       el('button', { id: 'explore', onclick: () => ask({ type: 'choose' }) }, 'Draw a folder or file…'), el('span', { class: 'grow' }), el('button', { id: 'copyNotes', hidden: true, onclick: () => ask({ type: 'copyNotes' }) }),
       el('div', { class: 'progress' }, el('span', { class: 'track' }, el('span', { class: 'done', id: 'done' })), el('span', { id: 'summary' })), el('button', { id: 'colors', onclick: () => showColors() }, 'Colors'), el('button', { id: 'refresh', onclick: () => ask({ type: 'refresh' }) }, 'Refresh')),
     el('p', { class: 'message', id: 'message', role: 'status', hidden: true }),
@@ -226,7 +230,7 @@
     $('#note').hidden = !flow?.note; $('#note').textContent = flow?.note ?? '';
   };
   pages.notes = () => ['Notes', 'Your notes on changed lines. They stay on this computer.', view.review.notes.length ? el('ul', {}, ...view.review.notes.map((note) => el('li', { class: 'noted' },
-    el('button', { onclick: () => ask({ type: 'open', note: note.id }) }, el('span', {}, `${note.path}:${note.line}`), note.lost && el('span', { class: 'missing' }, 'the line has changed'), el('span', { class: 'where' }, note.side === 'old' ? 'before the change' : '')),
+    el('button', { onclick: () => ask({ type: 'open', note: note.id }) }, el('span', {}, `${note.path}:${note.line}${note.at ? ` in ${note.at.startsWith('branch ') ? note.at : `commit ${note.at.slice(0, 9)}`}` : ''}`), note.lost && el('span', { class: 'missing' }, 'the line has changed'), el('span', { class: 'where' }, note.side === 'old' ? 'before the change' : '')),
     el('code', {}, note.text), el('p', {}, note.body), el('div', { class: 'buttons' }, el('button', { onclick: () => ask({ type: 'changeNote', id: note.id }) }, 'Delete'))))) : el('p', {}, 'No notes yet. Open a card and click the + or − beside a line.')];
 
   const mode = (page) => { $('#page').hidden = !page; $('#stage').hidden = page; $('.zoom').hidden = page; };
@@ -240,7 +244,7 @@
   const empty = () => {
     $('#title').textContent = ''; $('#route').textContent = '';
     mode(true); titleRow(); $('#changes').hidden = true;
-    $('#page').replaceChildren(el('div', { class: 'empty' }, el('b', {}, view.list.hasGit === false ? 'No Git here' : 'No changes'), view.list.hasGit === false ? 'This folder has no Git, so there are no changes to show. You can still draw any folder, file or method.' : view.list.from === 'HEAD' ? 'There is nothing uncommitted. Choose "Last commit and uncommitted" at the top to see your latest commit.' : 'There is nothing to compare here.', view.list.tests > 0 && ` ${view.list.tests} changed test files are not shown.`));
+    $('#page').replaceChildren(el('div', { class: 'empty' }, el('b', {}, view.list.hasGit === false ? 'No Git here' : 'No changes'), view.list.hasGit === false ? 'This folder has no Git, so there are no changes to show. You can still draw any folder, file or method.' : view.list.compare.kind === 'now' ? 'There is nothing uncommitted. At the top you can choose your last commit, any other commit, or a whole branch.' : 'There are no changes between these two versions.', view.list.tests > 0 && ` ${view.list.tests} changed test files are not shown.`));
   };
 
   /** Which card, row or label has the focus, so that it has it again after drawing. */
@@ -288,7 +292,7 @@
     list: ({ version, list, problem }) => {
       const before = view.popup;
       Object.assign(view, { version, list });
-      $('#from').value = list.from === 'HEAD' ? 'now' : 'last';
+      showCompare(list.compare);
       if (view.wanted) { view.pick = view.wanted; view.wanted = null; }
       note(problem?.text, problem?.settings);
       const features = list.groups.flatMap((group) => group.features), shown = view.flow?.id === view.pick;
@@ -336,6 +340,7 @@
       const id = view.reopen; view.reopen = null;
       if (id && popup.open) flow.cards[id] ? showCard(id, flow.cards[id]) : popup.close();
     },
+    compare: ({ compare }) => showCompare(compare),
     colors: ({ colors }) => { view.colors = colors; applyColors(); },
     card: ({ id, card }) => showCard(id, card),
     file: ({ id, file }) => showFile(id, file),
