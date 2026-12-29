@@ -12,6 +12,17 @@ const words = (name) => {
   return text[0].toUpperCase() + text.slice(1);
 };
 
+/** A name that says what a route does: "cancel" in OrderController is "Cancel order", "index" is "List orders". */
+const VERBS = { index: 'List', show: 'Show', store: 'Create', create: 'Form for a new', edit: 'Form to edit', update: 'Update', destroy: 'Delete' };
+function titleOf({ controller, method, verb, uri }) {
+  if (!method) return `${verb} ${uri}`;
+  const subject = controller ? words(shortName(controller).replace(/Controller$/, '') || 'item').toLowerCase() : '';
+  if (method === '__invoke') return subject[0].toUpperCase() + subject.slice(1);
+  const title = VERBS[method] ?? words(method);
+  if (method === 'index') return `${title} ${subject}${subject.endsWith('s') ? '' : 's'}`;
+  return subject && !title.replace(/^Form .*/, '').includes(' ') ? `${title} ${subject}` : title;
+}
+
 /** All routes, with the prefixes of the files that load them. */
 function routes(files) {
   const names = [...files.keys()].filter((file) => file.startsWith('routes/')), loads = [];
@@ -91,7 +102,7 @@ function analyse(world, changes) {
     const id = key ?? `${route.verb} ${route.uri}`;
     if (features.has(id)) continue;
     const starts = key ? [[key, 0], ...linker.requests(key).flatMap((request) => request.methods.map((method) => [method, 1]))] : [];
-    features.set(id, { id, key, route, title: route.method ? words(route.method === '__invoke' ? shortName(route.controller) : route.method) : `${route.verb} ${route.uri}`, group: groupOf(route.controller), reach: linker.reach(starts), missing: Boolean(route.controller && !key), starts });
+    features.set(id, { id, key, route, title: titleOf(route), group: groupOf(route.controller), reach: linker.reach(starts), missing: Boolean(route.controller && !key), starts });
   }
 
   const classUse = new Map(), users = new Map([...changed.keys()].map((key) => [key, []]));

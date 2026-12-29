@@ -2,60 +2,408 @@
   "name": "code-flow",
   "displayName": "Code Flow",
   "description": "Draws a Laravel project as a diagram: your Git changes, or any folder, file or method, and how they work together.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "faresElshinawy",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/faresElshinawy/CodeFlow.git" },
-  "engines": { "vscode": "^1.90.0" },
-  "categories": ["Visualization", "SCM Providers"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/faresElshinawy/CodeFlow.git"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Visualization",
+    "SCM Providers"
+  ],
   "main": "./extension.js",
   "activationEvents": [],
-  "extensionDependencies": ["vscode.git"],
+  "extensionDependencies": [
+    "vscode.git"
+  ],
   "capabilities": {
-    "untrustedWorkspaces": { "supported": false, "description": "Code Flow starts PHP and Git to read the project." },
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Code Flow starts PHP and Git to read the project."
+    },
     "virtualWorkspaces": false
   },
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codeFlow",
+          "title": "Code Flow",
+          "icon": "view/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "codeFlow": [
+        {
+          "id": "codeFlow.list",
+          "name": "Changed features",
+          "icon": "view/icon.svg"
+        },
+        {
+          "id": "codeFlow.shared",
+          "name": "Shared code",
+          "icon": "view/icon.svg",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "codeFlow.other",
+          "name": "Other changes",
+          "icon": "view/icon.svg",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "codeFlow.files",
+          "name": "All changed files",
+          "icon": "view/icon.svg",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "codeFlow.notes",
+          "name": "Notes",
+          "icon": "view/icon.svg",
+          "visibility": "collapsed"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "codeFlow.list",
+        "when": "codeFlow.state == noFolder",
+        "contents": "Open a Laravel project to see its changes.\n[Open Folder](command:vscode.openFolder)"
+      },
+      {
+        "view": "codeFlow.list",
+        "when": "codeFlow.state == empty",
+        "contents": "Nothing is uncommitted.\n[Show the last commit](command:codeFlow.compareLast)\n[Draw a folder or file](command:codeFlow.choose)"
+      },
+      {
+        "view": "codeFlow.list",
+        "when": "codeFlow.state == noFeatures",
+        "contents": "No route uses the changed code. Look under Other changes and All changed files."
+      },
+      {
+        "view": "codeFlow.notes",
+        "contents": "No notes yet. Open a change and click the + or − beside a line."
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "codeFlow.show",
+        "key": "shift+alt+d"
+      }
+    ],
     "commands": [
-      { "command": "codeFlow.show", "title": "Show changes as a diagram", "category": "Code Flow", "icon": "$(type-hierarchy)" },
-      { "command": "codeFlow.choose", "title": "Draw a folder or file...", "category": "Code Flow" },
-      { "command": "codeFlow.showPlace", "title": "Show code flow", "category": "Code Flow" },
-      { "command": "codeFlow.showMethod", "title": "Show flow of this method", "category": "Code Flow" },
-      { "command": "codeFlow.saveNote", "title": "Save note", "category": "Code Flow" },
-      { "command": "codeFlow.editNote", "title": "Edit", "category": "Code Flow", "icon": "$(edit)" },
-      { "command": "codeFlow.deleteNote", "title": "Delete", "category": "Code Flow", "icon": "$(trash)" },
-      { "command": "codeFlow.keepNote", "title": "Save note", "category": "Code Flow" },
-      { "command": "codeFlow.cancelNote", "title": "Cancel", "category": "Code Flow" }
+      {
+        "command": "codeFlow.show",
+        "title": "Show changes as a diagram",
+        "category": "Code Flow",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "codeFlow.choose",
+        "title": "Draw a folder or file...",
+        "category": "Code Flow",
+        "icon": "$(search)"
+      },
+      {
+        "command": "codeFlow.refresh",
+        "title": "Refresh",
+        "category": "Code Flow",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "codeFlow.compareNow",
+        "title": "Compare: uncommitted changes",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.compareLast",
+        "title": "Compare: last commit and uncommitted",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.deleteAll",
+        "title": "Delete all notes and ticks...",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.pick",
+        "title": "Show in the diagram",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.showPlace",
+        "title": "Code Flow: show how this works together"
+      },
+      {
+        "command": "codeFlow.showMethod",
+        "title": "Code Flow: show how this method works"
+      },
+      {
+        "command": "codeFlow.saveNote",
+        "title": "Save note",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.editNote",
+        "title": "Edit",
+        "category": "Code Flow",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "codeFlow.deleteNote",
+        "title": "Delete",
+        "category": "Code Flow",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codeFlow.keepNote",
+        "title": "Save note",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.cancelNote",
+        "title": "Cancel",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.menuOpen",
+        "title": "Open file",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.menuDiff",
+        "title": "Open diff",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.menuFlow",
+        "title": "Show its flow",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.menuTick",
+        "title": "Mark as reviewed or not reviewed",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.menuPath",
+        "title": "Copy path",
+        "category": "Code Flow"
+      },
+      {
+        "command": "codeFlow.menuDeleteNote",
+        "title": "Delete note",
+        "category": "Code Flow"
+      }
     ],
     "menus": {
+      "view/title": [
+        {
+          "command": "codeFlow.show",
+          "when": "view == codeFlow.list",
+          "group": "navigation@1"
+        },
+        {
+          "command": "codeFlow.choose",
+          "when": "view == codeFlow.list",
+          "group": "navigation@2"
+        },
+        {
+          "command": "codeFlow.refresh",
+          "when": "view == codeFlow.list",
+          "group": "navigation@3"
+        },
+        {
+          "command": "codeFlow.compareNow",
+          "when": "view == codeFlow.list",
+          "group": "1_compare@1"
+        },
+        {
+          "command": "codeFlow.compareLast",
+          "when": "view == codeFlow.list",
+          "group": "1_compare@2"
+        },
+        {
+          "command": "codeFlow.deleteAll",
+          "when": "view == codeFlow.list",
+          "group": "2_delete"
+        }
+      ],
       "scm/title": [
-        { "command": "codeFlow.show", "when": "scmProvider == git", "group": "navigation" }
+        {
+          "command": "codeFlow.show",
+          "when": "scmProvider == git",
+          "group": "navigation"
+        }
       ],
       "explorer/context": [
-        { "command": "codeFlow.showPlace", "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname == .php)", "group": "navigation@90" }
+        {
+          "command": "codeFlow.showPlace",
+          "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname == .php)",
+          "group": "navigation@90"
+        }
       ],
       "editor/context": [
-        { "command": "codeFlow.showMethod", "when": "resourceScheme == file && editorLangId == php", "group": "navigation@90" }
+        {
+          "command": "codeFlow.showMethod",
+          "when": "resourceScheme == file && editorLangId == php",
+          "group": "navigation@90"
+        }
       ],
       "commandPalette": [
-        { "command": "codeFlow.showPlace", "when": "editorLangId == php" },
-        { "command": "codeFlow.showMethod", "when": "editorLangId == php" },
-        { "command": "codeFlow.saveNote", "when": "false" },
-        { "command": "codeFlow.editNote", "when": "false" },
-        { "command": "codeFlow.deleteNote", "when": "false" },
-        { "command": "codeFlow.keepNote", "when": "false" },
-        { "command": "codeFlow.cancelNote", "when": "false" }
+        {
+          "command": "codeFlow.showPlace",
+          "when": "editorLangId == php"
+        },
+        {
+          "command": "codeFlow.showMethod",
+          "when": "editorLangId == php"
+        },
+        {
+          "command": "codeFlow.pick",
+          "when": "false"
+        },
+        {
+          "command": "codeFlow.saveNote",
+          "when": "false"
+        },
+        {
+          "command": "codeFlow.editNote",
+          "when": "false"
+        },
+        {
+          "command": "codeFlow.deleteNote",
+          "when": "false"
+        },
+        {
+          "command": "codeFlow.keepNote",
+          "when": "false"
+        },
+        {
+          "command": "codeFlow.cancelNote",
+          "when": "false"
+        },
+        {
+          "command": "codeFlow.menuOpen",
+          "when": "false"
+        },
+        {
+          "command": "codeFlow.menuDiff",
+          "when": "false"
+        },
+        {
+          "command": "codeFlow.menuFlow",
+          "when": "false"
+        },
+        {
+          "command": "codeFlow.menuTick",
+          "when": "false"
+        },
+        {
+          "command": "codeFlow.menuPath",
+          "when": "false"
+        },
+        {
+          "command": "codeFlow.menuDeleteNote",
+          "when": "false"
+        }
       ],
       "comments/commentThread/context": [
-        { "command": "codeFlow.saveNote", "when": "commentController == codeFlow && commentThreadIsEmpty", "group": "inline" }
+        {
+          "command": "codeFlow.saveNote",
+          "when": "commentController == codeFlow && commentThreadIsEmpty",
+          "group": "inline"
+        }
       ],
       "comments/comment/title": [
-        { "command": "codeFlow.editNote", "when": "commentController == codeFlow && comment == codeFlowNote", "group": "inline@1" },
-        { "command": "codeFlow.deleteNote", "when": "commentController == codeFlow && comment == codeFlowNote", "group": "inline@2" }
+        {
+          "command": "codeFlow.editNote",
+          "when": "commentController == codeFlow && comment == codeFlowNote",
+          "group": "inline@1"
+        },
+        {
+          "command": "codeFlow.deleteNote",
+          "when": "commentController == codeFlow && comment == codeFlowNote",
+          "group": "inline@2"
+        }
       ],
       "comments/comment/context": [
-        { "command": "codeFlow.cancelNote", "when": "commentController == codeFlow && comment == codeFlowNote", "group": "inline@1" },
-        { "command": "codeFlow.keepNote", "when": "commentController == codeFlow && comment == codeFlowNote", "group": "inline@2" }
+        {
+          "command": "codeFlow.cancelNote",
+          "when": "commentController == codeFlow && comment == codeFlowNote",
+          "group": "inline@1"
+        },
+        {
+          "command": "codeFlow.keepNote",
+          "when": "commentController == codeFlow && comment == codeFlowNote",
+          "group": "inline@2"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "codeFlow.menuOpen",
+          "when": "webviewId == 'codeFlow' && webviewSection == 'code' && isPlace",
+          "group": "1_open@1"
+        },
+        {
+          "command": "codeFlow.menuDiff",
+          "when": "webviewId == 'codeFlow' && webviewSection == 'code' && isPlace && isChanged",
+          "group": "1_open@2"
+        },
+        {
+          "command": "codeFlow.menuFlow",
+          "when": "webviewId == 'codeFlow' && webviewSection == 'code' && hasFlow",
+          "group": "1_open@3"
+        },
+        {
+          "command": "codeFlow.menuTick",
+          "when": "webviewId == 'codeFlow' && webviewSection == 'code' && isChanged",
+          "group": "2_review@1"
+        },
+        {
+          "command": "codeFlow.menuPath",
+          "when": "webviewId == 'codeFlow' && webviewSection == 'code' && isPlace",
+          "group": "3_copy@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "codeFlow.menuOpen",
+          "when": "view =~ /^codeFlow\\./ && viewItem == change",
+          "group": "1_open@1"
+        },
+        {
+          "command": "codeFlow.menuDiff",
+          "when": "view =~ /^codeFlow\\./ && viewItem == change",
+          "group": "1_open@2"
+        },
+        {
+          "command": "codeFlow.menuFlow",
+          "when": "view =~ /^codeFlow\\./ && viewItem == change",
+          "group": "1_open@3"
+        },
+        {
+          "command": "codeFlow.menuTick",
+          "when": "view =~ /^codeFlow\\./ && viewItem == change",
+          "group": "2_review@1"
+        },
+        {
+          "command": "codeFlow.menuPath",
+          "when": "view =~ /^codeFlow\\./ && viewItem == change",
+          "group": "3_copy@1"
+        },
+        {
+          "command": "codeFlow.menuDeleteNote",
+          "when": "view == codeFlow.notes && viewItem == note",
+          "group": "1_note"
+        }
       ]
     },
     "configuration": {
@@ -66,8 +414,182 @@
           "default": "",
           "scope": "machine",
           "markdownDescription": "The PHP program that reads your code, version 8.1 or newer. Empty: `php` from your PATH. Can only be set in your user settings."
+        },
+        "codeFlow.colors": {
+          "type": "object",
+          "default": {},
+          "scope": "application",
+          "additionalProperties": false,
+          "properties": {
+            "dark": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "ground": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "bar": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "card": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "control": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "edge": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "ink": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "soft": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "line": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "accent": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "new": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "changed": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "deleted": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "plain": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "validation": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "controller": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "service": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "model": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "observer": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "job": {
+                  "type": "string",
+                  "format": "color-hex"
+                }
+              }
+            },
+            "light": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "ground": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "bar": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "card": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "control": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "edge": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "ink": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "soft": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "line": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "accent": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "new": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "changed": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "deleted": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "plain": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "validation": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "controller": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "service": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "model": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "observer": {
+                  "type": "string",
+                  "format": "color-hex"
+                },
+                "job": {
+                  "type": "string",
+                  "format": "color-hex"
+                }
+              }
+            }
+          },
+          "markdownDescription": "Your own colors, for dark and light themes. Easier to change with the **Colors** button at the top of the diagram."
         }
       }
     }
-  }
+  },
+  "icon": "view/icon.png"
 }

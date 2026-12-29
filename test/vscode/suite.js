@@ -11,14 +11,15 @@ exports.run = async () => {
     save('');
   };
   const extension = vscode.extensions.getExtension('faresElshinawy.code-flow'), root = vscode.workspace.workspaceFolders[0].uri.fsPath;
-  const { current } = await extension.activate();
+  const { current, sideBar } = await extension.activate();
   let session, receive;
 
   await step('the command opens the panel', async () => {
     await vscode.commands.executeCommand('codeFlow.show');
-    ({ session, receive } = await until('the panel', current));
+    ({ session, receive } = await until('the project', current));
+    assert.ok(current().panel);
   });
-  await step('the screen starts under its security policy and asks for the first feature', () => until('a flow', () => session.flow?.title === 'Cancel'));
+  await step('the screen starts under its security policy and asks for the first feature', () => until('a flow', () => session.flow?.title === 'Cancel order'));
   await step("a php path in the project's own settings is ignored", () => { assert.equal(session.index.php, 'php'); assert.ok(session.model.listed.length); });
   await step('open file goes to the line of the method', async () => {
     await receive({ type: 'open', card: 'app\\services\\orderservice' });
@@ -31,6 +32,10 @@ exports.run = async () => {
     const input = await until('the diff', () => { const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input; return tab instanceof vscode.TabInputTextDiff && tab; });
     assert.match((await vscode.workspace.openTextDocument(input.original)).getText(), /OldMath::half/);
     assert.doesNotMatch((await vscode.workspace.openTextDocument(input.modified)).getText(), /OldMath::half/);
+  });
+  await step('opening files does not split the window again and again', async () => {
+    for (const card of ['app\\services\\orderservice', 'app\\http\\controllers\\ordercontroller', 'app\\services\\orderservice']) await receive({ type: 'open', card });
+    assert.equal(vscode.window.tabGroups.all.length, 2);
   });
   await step('a deleted file opens as it was', async () => {
     await receive({ type: 'open', card: 'app\\services\\oldmath::half' });
@@ -57,7 +62,7 @@ exports.run = async () => {
   });
   await step('the new commands are in the menus', async () => {
     const all = await vscode.commands.getCommands(true);
-    for (const name of ['show', 'choose', 'showPlace', 'showMethod']) assert.ok(all.includes(`codeFlow.${name}`), name);
+    for (const name of ['show', 'choose', 'showPlace', 'showMethod', 'pick', 'deleteAll', 'menuOpen', 'menuTick']) assert.ok(all.includes(`codeFlow.${name}`), name);
   });
   await step('saving a file refreshes the diagram', async () => {
     const file = vscode.Uri.file(path.join(root, 'app/Models/Customer.php')), document = await vscode.workspace.openTextDocument(file), edit = new vscode.WorkspaceEdit();
@@ -129,12 +134,58 @@ exports.run = async () => {
     await receive(message('discard', 'app/Names with spaces.php')); await until('the file with spaces', () => read(path.join(root, 'app/Names with spaces.php')).includes('return 1'));
     assert.ok(read(path.join(root, 'docs/orders.yaml')).includes('more'), 'other files are left alone');
   });
-  await step('closing the panel stops everything', async () => { current().panel.dispose(); assert.equal(current(), null); });
+  const labels = (section) => section.top.map((id) => section.items.get(id).label), itemOf = (section, label) => [...section.items].find(([, item]) => item.label === label);
+  await step('the side bar lists the changes under their feature', async () => {
+    await receive({ type: 'tick', method: 'app\\services\\orderservice::cancel', on: false });
+    const { list, notes, files } = sideBar.sections;
+    assert.deepEqual(labels(list), ['OrderController']);
+    const [id, feature] = itemOf(list, 'Cancel order');
+    assert.ok(feature.kids.map((kid) => list.items.get(kid).label).includes('OrderService.cancel()'));
+    assert.match((await list.getTreeItem(id)).accessibilityInformation.label, /^Cancel order, PUT .* not reviewed$/);
+    assert.equal(notes.top.length, 1);
+    assert.equal(files.top.length, session.model.files.length);
+    assert.equal(list.view.badge.value, session.parts.filter((parts) => parts.some((part) => !session.ticks.has(part))).length);
+  });
+  await step('a click on a change in the side bar opens the diagram there', async () => {
+    current().panel.dispose(); await until('closed', () => !current().panel);
+    session.flow = null;
+    await vscode.commands.executeCommand('codeFlow.pick', itemOf(sideBar.sections.list, 'OrderService.cancel()')[1].go);
+    await until('the diagram', () => current().panel && session.flow?.title === 'Cancel order');
+  });
+  await step('the right-click menu works from the lists and the diagram', async () => {
+    const [id] = itemOf(sideBar.sections.list, 'OrderService.cancel()'), key = 'app\\services\\orderservice::cancel';
+    await vscode.commands.executeCommand('codeFlow.menuTick', id); assert.ok(session.isTicked({ key }));
+    await vscode.commands.executeCommand('codeFlow.menuTick', { target: { card: 'app\\services\\orderservice', key } }); assert.ok(!session.isTicked({ key }));
+    let copied; current().copy = async (text) => { copied = text; };
+    await vscode.commands.executeCommand('codeFlow.menuPath', id); assert.equal(copied, SERVICE);
+    await vscode.commands.executeCommand('codeFlow.menuOpen', id); assert.match(vscode.window.activeTextEditor.document.fileName, /OrderService\.php$/);
+    await vscode.commands.executeCommand('codeFlow.menuFlow', id); await until('its flow', () => session.flow?.title === 'OrderService.cancel()');
+  });
+  await step('own colors are saved, and nonsense is left out', async () => {
+    const config = () => vscode.workspace.getConfiguration('codeFlow').get('colors');
+    await receive({ type: 'colors', colors: { dark: { ground: '#101010', ink: 'url(x)', nothing: '#111111' }, light: 5 } });
+    assert.deepEqual(JSON.parse(JSON.stringify(config())), { dark: { ground: '#101010' }, light: {} });
+    await receive({ type: 'colors', colors: {} });
+  });
+  await step('delete all asks, and deletes what was chosen', async () => {
+    await receive({ type: 'tick', file: file('docs/orders.yaml'), version: session.turn, on: true });
+    const answer = (what) => { current().choice = async (...question) => { asked.push(question.join(' ')); return what; }; return vscode.commands.executeCommand('codeFlow.deleteAll'); };
+    await answer(undefined); assert.ok(session.notes.all.length && session.ticks.all.size); assert.match(asked.at(-1), /1 note and \d+ ticks?\. .*Delete both Delete notes Delete ticks/);
+    await answer('Delete notes'); assert.ok(!session.notes.all.length && session.ticks.all.size);
+    await answer('Delete ticks'); assert.equal(session.ticks.all.size, 0); assert.deepEqual(session.ticks.store.get('ticks'), []);
+  });
+  await step('closing the diagram leaves the side bar working', async () => { current().panel.dispose(); await until('closed', () => !current().panel); assert.ok(sideBar.sections.list.top.length); });
   await step('a folder can be drawn with the panel closed', async () => {
     await vscode.commands.executeCommand('codeFlow.showPlace', vscode.Uri.file(path.join(root, 'app', 'Models')));
     await until('the folder', () => current()?.session.flow?.id === 'folder app/Models');
-    current().panel.dispose();
   });
 
+  if (process.env.CODE_FLOW_HOLD) { // for pictures: stay open until the file is there
+    const { after } = require('../shop');
+    for (const [name, text] of Object.entries(after)) { const one = path.join(root, name); if (text === null) fs.rmSync(one, { force: true }); else fs.writeFileSync(one, text); }
+    for (const name of ['workbench.action.files.revert', 'workbench.action.closeAllEditors', 'workbench.action.closePanel', 'workbench.action.closeAuxiliaryBar', 'notifications.clearAll', 'codeFlow.show']) await vscode.commands.executeCommand(name);
+    fs.writeFileSync(`${process.env.CODE_FLOW_HOLD}.ready`, '');
+    await until('the pictures', () => fs.existsSync(process.env.CODE_FLOW_HOLD));
+  }
   if (lines.some((line) => line.startsWith('FAIL'))) throw new Error('see the result');
 };

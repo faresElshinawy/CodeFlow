@@ -1,231 +1,153 @@
 # Code Flow
 
-A VS Code extension that draws a Laravel project as a diagram. It shows your Git changes, or any folder, file or method: how the files work together, and what happens step by step when a request comes in.
+See what your Git changes do, and review them, as a diagram inside VS Code. For Laravel projects.
 
-![A feature drawn as workflow cards](docs/extension.png)
+![The list of changes on the left and the diagram on the right](docs/overview.png)
 
-> **Status: working, not finished.** It draws your changes, folders, files and methods as cards, and helps you review them. The other drawing styles exist only on the [design page](#try-the-design-page) so far. The [roadmap](#roadmap) lists what comes next.
+## What you can do with it
+
+- **See what changed, and where it matters.** Code Flow finds the routes that use your changed code and draws each one: route, validation, controller, service, and what is saved, queued and answered.
+- **Review step by step.** Go from change to change, tick what you have checked, and write notes on lines.
+- **Understand code you do not know.** Draw any folder, file or method, changed or not, and see who uses it and what it uses.
 
 ## Install
 
-You need:
+You need VS Code 1.90 or newer, Git, PHP 8.1 or newer, and Python 3 to pack the extension.
 
-- VS Code 1.90 or newer, with its built-in Git support switched on
-- PHP 8.1 or newer
-- Python 3, only to pack the extension
+```bash
+git clone https://github.com/faresElshinawy/CodeFlow.git
+cd CodeFlow
+python pack.py
+code --install-extension code-flow.vsix
+```
 
-1. Get the code and pack it:
+Then press Ctrl+Shift+P in VS Code and run **Developer: Reload Window**.
 
-   ```bash
-   git clone https://github.com/faresElshinawy/CodeFlow.git
-   cd CodeFlow
-   python pack.py
-   ```
+To update: `git pull`, `python pack.py`, then the last command with `--force`, and reload the window.
 
-2. Install the file that was made:
+## Review your changes
 
-   ```bash
-   code --install-extension code-flow.vsix
-   ```
+1. **Open Code Flow.** Click its icon in the side bar, or press Shift+Alt+D. The number on the icon counts the changed files that you have not reviewed.
+2. **Pick a feature** in the list, for example "Cancel order". The changed methods are listed under it. A click on one opens exactly that change.
+3. **Click "Start review"** above the diagram. A window shows the first change, with old lines in red and new lines in green.
+4. **Check it.** Click **Reviewed** to tick it, or the + or − beside a line to write a note.
+5. **Click "Next change"**, or press N. After the last change it goes on to the next feature.
+6. **Look at "Shared code" and "Other changes"** too. Not every change belongs to one feature.
+7. **Copy your notes** with the button at the top, and paste them into a message.
 
-3. In VS Code, press Ctrl+Shift+P and run **Developer: Reload Window**.
+![The window with one change](docs/change.png)
 
-To update, run `git pull` and repeat the steps, with `--force` at the end of the install command.
+### What you see in the diagram
 
-## Use
-
-### See your changes
-
-1. Open your Laravel project in VS Code.
-2. Press Ctrl+Shift+P and run **Code Flow: Show changes as a diagram**. The same button is at the top of the Source Control view.
-3. Pick a feature on the left.
-
-| To do this | Do that |
+| You see | It means |
 |---|---|
-| See what changed in a method | Click its card. "Whole file" shows every change in the file |
-| Open the file, or VS Code's own diff | Click the card, then "Open file" or "Open diff" |
-| See the lines that connect two files | Click the arrow between them, then a line to open it |
-| Show the smaller steps | Click a label such as "+2 observers" |
-| See changes further down the line | Click "+3 deeper changes" |
-| Look at your latest commit too | Choose "Last commit and uncommitted" at the top |
-| Move and zoom | Drag the background, and scroll. "Fit" shows everything again |
+| A card with a yellow outline | This method changed. Green is new, red is deleted |
+| Small rows under a card | Changed code that this card uses |
+| "+3 unchanged steps" | More code that it uses, without changes. Click to see it |
+| An arrow | One uses the other. Click it to see the lines of code |
+| A dashed arrow | It runs later or on its own, such as a job or a listener |
 
-The diagram refreshes when you save a file or when something changes in Git.
+### The list in the side bar
 
-### Review your changes
-
-![The popup of a whole file, with a tick and a note](docs/review.png)
-
-| To do this | Do that |
+| Section | What is in it |
 |---|---|
-| Mark a method as reviewed | Click its card, then "Reviewed" |
-| Mark a whole file as reviewed | Click its card, then "Whole file" and "Reviewed" |
-| Write a note | In the popup, click the + or − beside a line. In the editor or a diff, click the + beside the line number |
-| Find your notes again | Click "Notes" on the left |
-| Send your notes to someone | Click "Copy notes" at the top and paste them |
-| Stage a file | Click its card, then "Whole file" and "Stage" |
-| Throw away the changes in a file | Click its card, then "Whole file" and "Discard…" |
+| Changed features | Routes that use your changed code, by controller, with the changed methods |
+| Shared code | Changed methods that more than three features use |
+| Other changes | Changed code that no route reaches, and other files |
+| All changed files | Every changed file. Test files are left out |
+| Notes | Your notes |
 
-- **A tick belongs to one method.** A file counts as reviewed when all its changed parts are ticked. When the code of a method changes, its tick goes away by itself. Staging does not clear it.
-- **A note follows its line** when the code above it changes. If the line itself is gone, the note says so.
-- Notes show in the editor while the Code Flow tab is open. They are kept when you close it.
-- **Discard always asks first** and tells you how many lines you lose. What you have staged stays. It stops when the file has text that is not saved.
-- Stage and Discard work only with "Uncommitted changes" at the top.
-- Ticks and notes stay in VS Code on your computer. They are never written into your project.
+### Ticks and notes
 
-### See any folder, file or method
+- A tick belongs to one method. A file is reviewed when all its changed parts are ticked.
+- When the code of a method changes, its tick goes away by itself.
+- A note follows its line when the code above it changes.
+- Notes also show in the editor and in diffs. There you can add one with the + beside the line number.
+- To delete a note, click **Delete** on it. To delete everything, open the "…" menu of the list and choose **Delete all notes and ticks**.
+- They stay in VS Code on your computer, and are never written into your project.
 
-It does not have to be changed.
+### Stage and discard
 
-| To draw this | Do that |
+Open a change and click **Whole file**. There you find **Stage** and **Discard…**. Discard asks first and says how many lines you lose. What you have staged stays.
+
+### Look at your last commit
+
+Everything committed already? Choose **Last commit and uncommitted** at the top of the diagram.
+
+## Draw any code
+
+![A folder drawn as blocks](docs/folder.png)
+
+| To draw | Do this |
 |---|---|
-| A folder | Right-click it in the Explorer and choose **Show code flow** |
-| A file | Right-click it in the Explorer and choose **Show code flow** |
-| A method | Right-click inside it in the editor and choose **Show flow of this method** |
-| Something you want to search for | Click **Draw a folder or file…** at the top of the diagram |
+| A folder or file | Right-click it in the Explorer and choose **Code Flow: show how this works together** |
+| A method | Right-click inside it in the editor and choose **Code Flow: show how this method works** |
+| Something you search for | Click **Draw a folder or file…** at the top of the diagram |
 
-![A folder with its subfolders as blocks](docs/folder.png)
+- **A folder** shows its files and how they use each other. A large one shows its subfolders as blocks. Click a block to go in.
+- **A file** stands in the middle, with who uses it on the left and what it uses on the right.
+- **A method** shows who calls it on the left and what it does on the right.
 
-- **A folder** shows its files and the arrows between them. A large folder shows its subfolders as blocks. Click a block to go in, and "Folder above" to go out.
-- **A file** stands in the middle, with the files that use it on the left and the files it uses on the right.
-- **A method** shows who calls it on the left and what it does on the right. A controller method shows its whole route.
-- A number on an arrow counts the places in the code behind it. Click the arrow to see them.
-- Point at a card to light up only its arrows. "Back" returns to the diagram before.
+Right-click a card or an item of the list for more: open the file or the diff, show its flow, mark it as reviewed, or copy its path.
 
-### What the list on the left means
+## Choose your own colors
 
-| Entry | What is in it |
+Click **Colors** at the top of the diagram. You can change the background, cards, text, buttons, the marks for new, changed and deleted, and the color of each type of card. You see every change at once, and a line below tells you if some text gets hard to read. **Back to the original colors** undoes it all. Dark and light themes have their own colors.
+
+## Keyboard
+
+| Key | What it does |
 |---|---|
-| All changed files | Every changed file, by folder. Test files are only counted |
-| Shared code | Changed methods that more than three features use, with those features |
-| Other changes | Changed code that no route reaches, and files without changed methods |
-| Below the line | Features: routes whose own code changed, grouped by controller |
+| Shift+Alt+D | Open Code Flow |
+| N, P | Next and previous change |
+| Tab, Enter | Go to the next card or arrow, and open it |
+| Arrow keys, + and −, 0 | Move, zoom, and fit the diagram |
+| Escape | Close the window with the change |
 
-### If something does not work
+Cards, arrows and lines have names for screen readers.
 
-| What you see | What to do |
+## If something does not work
+
+| You see | Do this |
 |---|---|
+| No Code Flow icon | Reload the window. If VS Code does not trust the folder, run **Workspaces: Manage Workspace Trust** |
 | "PHP was not found" | Set `codeFlow.phpPath` in your user settings to the full path of your PHP program |
-| "No changes" | Everything is committed. Choose "Last commit and uncommitted" at the top |
-| The command is missing | VS Code does not trust the folder yet. Run **Workspaces: Manage Workspace Trust** |
-| "Calls could not be followed" in a popup | The code does not say which class a value has. A type or an `@return Collection<int, Order>` comment helps |
+| "Nothing is uncommitted" | Click **Show the last commit** |
+| "Calls could not be followed" | The code does not say which class a value has. A type, or a comment such as `@return Collection<int, Order>`, helps |
 
-## Try the design page
+## What it reads, and what it does not
 
-The design page shows how the finished extension will look, with all four styles, ticks and notes. Open `design/mockup.html` from this repository in Chrome, Edge or Firefox. A double-click is enough.
-
-The page draws one feature of an invented online shop. Nothing you do on it changes a file. Ticks and notes are gone when you reload.
-
-| To do this | Do that |
-|---|---|
-| See what changed in a method | Click its card |
-| See the lines that connect two files | Click the arrow between them |
-| Show or hide side steps | Click a label such as "+2 observers" |
-| Change the drawing style | Use Cards, Flowchart, Sequence or Map at the top |
-| See every changed file | Click "All changed files" or "By folder" on the left |
-| Mark something as reviewed | Open a card and click "Reviewed" |
-| Write a note on a line | Open a card and click the + or − beside the line |
-| Move and zoom | Drag the background, and scroll. "Fit" shows everything again |
-
-### The four styles
-
-| Style | Good for |
-|---|---|
-| Cards | Seeing a whole feature at a glance |
-| Flowchart | Following the decisions, with yes and no branches |
-| Sequence | Seeing who calls whom, in order |
-| Map | Finding your way through many changed files, folder by folder |
-
-![The same feature as a flowchart](docs/flowchart.png)
-
-### Reviewing a change
-
-![The popup with the changes of one method](docs/popup.png)
-
-- A tick counts for the method you see. A file is reviewed when all its changed methods are ticked.
-- Stage and Discard appear only under "Whole file", because Git discards the whole file and not one method.
-
-## Show your own feature on the design page
-
-1. Copy `design/sample-flow.js` to `design/private-flow.js`.
-2. Replace the shop's cards, links and code with your own.
-3. Reload the page. Your example opens first, and the menu at the top switches between the two.
-
-**Git ignores `private-flow.js`, so your code stays on your computer.** Keep that name, and do not put real code into `sample-flow.js`.
-
-<details>
-<summary>What the fields mean</summary>
-
-| Field | Meaning |
-|---|---|
-| `name`, `title`, `route` | The name in the menu, the feature, and its address |
-| `fileCount`, `testCount` | How many files changed, and how many test files are left out |
-| `features`, `shared`, `other` | The list on the left. The first feature is the one that is drawn |
-| `cards` | One entry per method: `type`, `name`, `method`, `file`, `line` and `code` |
-| `cards.*.code` | Each line starts with `+` (added), `-` (removed) or a space (not changed) |
-| `cards.*.folds`, `foldName` | The side steps under a card, and what to call them |
-| `files` | Other changed methods in a file, with the file's added and removed lines |
-| `columns`, `middle` | Which card stands in which column, and which one is on the centre line |
-| `links` | The arrows, each with the lines behind it as `[file, line, code]` |
-| `chart`, `sequence`, `map` | The content of the other three styles |
-
-`type` is one of `route`, `validation`, `controller`, `service`, `model`, `observer`, `job` or `response`.
-
-</details>
-
-## Roadmap
-
-- [x] **1. Design page**
-- [x] **2. First working version.** Reads your uncommitted changes and draws them as cards, with popup, open file and open diff
-- [x] **3. Explore the code.** Right-click a folder, file or method to see its flow, changed or not
-- [ ] **4. Other styles.** Flowchart, sequence and map inside VS Code
-- [x] **5. Review.** Ticks, notes, stage and discard
-- [ ] **6. Commit and branch.** Draw one commit, or a whole branch against another
-
-### What the extension does and does not do
-
-- It reads PHP and Laravel code without running it: no `artisan`, no `.env`, no database.
-- It works on your computer only and sends nothing anywhere.
-- It only reads your project and your Git history. The two exceptions are the buttons Stage and Discard.
-- It does not guess. When the code does not say which class a call goes to, the popup says so.
-- Middleware and Blade views are not part of the diagram.
+- It reads PHP without running it: no `artisan`, no `.env`, no database. Nothing leaves your computer.
+- It changes nothing in your project, except when you click Stage or Discard.
+- Today it reads the folders that `composer.json` names, and routes from the `routes` folder. Routes inside modules, and plain PHP projects, are not supported yet.
+- Middleware and Blade views are not in the diagram.
 - The order of steps is the order in the code, not a recording of a real request.
 
-## What is in this repository
+## What comes next
 
-```
-extension/
-  extension.js      opens the panel, files and diffs in VS Code
-  session.js        reads the project, refreshes, answers the screen
-  changes.js        which files differ from a commit
-  code/             reads PHP and works out which method calls which
-  review/           ticks, notes, stage and discard
-  view/             the screen
-  lib/php-parser/   nikic/php-parser 5.10.0, with its licence
-design/             the design page and its invented shop
-test/               the tests, with another small invented shop
-docs/               pictures for this page
-pack.py             makes code-flow.vsix
-```
+- [ ] Any PHP project: modules in any folder, and plain PHP
+- [ ] Any commit or branch, by picking it or typing its ID
+- [ ] Other drawings: flowchart, sequence diagram and map. The [design page](design/mockup.html) shows how they will look
 
 ## Work on it
 
 There is nothing to build. After a change, pack and install again.
 
 ```bash
-node --test test/code-flow.test.js
+node --test test/code-flow.test.js                   # needs Node 18, PHP and Git
+node test/vscode/run.js "C:/path/to/Code.exe"        # opens a separate VS Code for a few seconds
 ```
 
-This runs the tests. They need Node 18, PHP and Git.
-
-```bash
-node test/vscode/run.js "C:/path/to/Code.exe"
 ```
-
-This opens a separate VS Code with an empty profile for a few seconds and tests the extension there.
+extension/   extension.js and project.js connect it to VS Code
+  code/      reads PHP and works out which method calls which
+  review/    ticks, notes, stage and discard
+  view/      the diagram
+design/      the design page, with an invented shop
+test/        the tests, with another small invented shop
+pack.py      makes code-flow.vsix
+```
 
 ## License
 
-[MIT](LICENSE)
-
-The extension includes [nikic/php-parser](https://github.com/nikic/PHP-Parser), which has a BSD 3-Clause licence.
+[MIT](LICENSE). The extension includes [nikic/php-parser](https://github.com/nikic/PHP-Parser), which has a BSD 3-Clause licence.

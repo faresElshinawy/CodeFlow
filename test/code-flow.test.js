@@ -36,12 +36,12 @@ test('finds changed, new and deleted files, also with spaces in the name', async
 test('routes keep the prefix and controller of their group, and the api prefix', async () => {
   const { model } = await result;
   assert.deepEqual([...model.features.values()].map((feature) => `${feature.route.verb} ${feature.route.uri} ${feature.title}`), [
-    'PUT /api/orders/{order}/cancel Cancel', 'GET /api/orders Index', 'DELETE /api/orders/{order} Gone', 'GET /api/refunds Index', 'POST /api/refunds Store']);
+    'PUT /api/orders/{order}/cancel Cancel order', 'GET /api/orders List orders', 'DELETE /api/orders/{order} Gone order', 'GET /api/refunds List refunds', 'POST /api/refunds Create refund']);
 });
 
 test('a route to a method that does not exist is marked', async () => {
   const { flow } = await result;
-  assert.equal(flow('Gone').cards.route.missing, 'OrderController.gone()');
+  assert.equal(flow('Gone order').cards.route.missing, 'OrderController.gone()');
 });
 
 test('an interface leads to its bound class and keeps its name', async () => {
@@ -93,7 +93,7 @@ test('a call without a known class is counted, not guessed', async () => {
 });
 
 test('the feature has the expected cards, lines and folded steps', async () => {
-  const flow = (await result).flow('Cancel');
+  const flow = (await result).flow('Cancel order');
   const names = flow.columns.map((ids) => ids.map((id) => `${flow.cards[id].name}.${flow.cards[id].method}`));
   assert.deepEqual(names, [['api.php:6.PUT /api/orders/{order}/cancel', 'CancelOrder.rules()'], ['OrderController.cancel()'], ['OrderService.cancel()'], ['OrderResource.toArray()', 'Order.update()', 'RefundPayment.handle()', 'TellCustomer.handle()']]);
   assert.deepEqual(flow.links.map((link) => link.kind), ['handles', 'handles', 'calls', 'answers', 'saves', 'queues', 'triggers']);
@@ -103,7 +103,7 @@ test('the feature has the expected cards, lines and folded steps', async () => {
 });
 
 test('removed code is shown under the card that used it', async () => {
-  const flow = (await result).flow('Cancel'), card = flow.cards['app\\services\\oldmath::half'];
+  const flow = (await result).flow('Cancel order'), card = flow.cards['app\\services\\oldmath::half'];
   assert.ok(flow.cards['app\\services\\orderservice'].deep.includes('app\\services\\oldmath::half'));
   assert.equal(card.state, 'deleted');
   assert.equal(card.gone, true);
@@ -111,7 +111,7 @@ test('removed code is shown under the card that used it', async () => {
 
 test('every change is in the list: a feature, shared code or other changes', async () => {
   const { model } = await result;
-  assert.deepEqual(model.listed.map((feature) => feature.title), ['Cancel']);
+  assert.deepEqual(model.listed.map((feature) => feature.title), ['Cancel order']);
   assert.deepEqual(model.other, ['functions in app/names with spaces.php::spaced', 'app\\services\\newthing::danger']);
   assert.deepEqual(model.otherFiles.map((file) => file.path), ['docs/orders.yaml']);
   assert.equal(model.tests, 1);
@@ -146,7 +146,7 @@ test('a method shows who uses it and what it does', async () => {
 
 test('a controller method opens as its route', async () => {
   const flow = (await explorer()).build('method app\\http\\controllers\\ordercontroller::cancel');
-  assert.equal(flow.title, 'Cancel');
+  assert.equal(flow.title, 'Cancel order');
   assert.equal(flow.columns[0][0], 'route');
 });
 
@@ -255,7 +255,7 @@ test('a tick belongs to one method, and the file is done when all its parts are'
   assert.deepEqual(last(sent, 'review').open[file], { names: ['cancel()', 'prune()', 'outside the methods'], of: 3 });
   one.answer({ type: 'tick', method: CANCEL, on: true });
   assert.deepEqual(last(sent, 'review').open[file].names, ['prune()', 'outside the methods']);
-  assert.deepEqual(last(sent, 'review').features, [[...one.model.features.values()].find((feature) => feature.title === 'Cancel').id]);
+  assert.deepEqual(last(sent, 'review').features, [[...one.model.features.values()].find((feature) => feature.title === 'Cancel order').id]);
   one.answer({ type: 'tick', file, version: one.turn, on: true });
   assert.deepEqual(last(sent, 'review').open[file].names, []);
   one.answer({ type: 'tick', method: CANCEL, on: false });

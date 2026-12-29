@@ -36,6 +36,8 @@ class Notes {
 
   remove(id) { this.all = this.all.filter((note) => note.id !== id); this.save(); }
 
+  clear() { this.all = []; this.save(); }
+
   /** Moves every note to the nearest line with its text. @param textOf (path, side) -> the file's text, or undefined if not known */
   follow(textOf) {
     let moved = false;

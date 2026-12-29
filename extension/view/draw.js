@@ -104,7 +104,7 @@ window.codeFlowDraw = (() => {
       } else { d = `M${x1} ${y1}${curve(x1, y1, x2 - 9, y2)}`; text = [(x1 + x2) / 2, (y1 + y2) / 2 - 8, 'middle']; }
       head = `M${x2 - 10} ${y2 - 6}v12L${x2} ${y2}z`;
     }
-    const open = onclick && { onclick, tabindex: 0, role: 'button', 'aria-label': title, onkeydown: (event) => { if (event.key === 'Enter') onclick(); } };
+    const open = onclick && { onclick, tabindex: 0, role: 'button', 'aria-label': title, onkeydown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onclick(); } } };
     return svg('g', { class: 'wire', ...open }, svg('path', { class: `link ${dashed ? 'dashed' : ''}`, d }), svg('path', { class: 'head', d: head }),
       label && svg('text', { x: text[0], y: text[1], 'text-anchor': text[2] }, label), onclick && svg('path', { class: 'hit', d }));
   };
@@ -112,11 +112,13 @@ window.codeFlowDraw = (() => {
   /** Pointing at a node lights up its lines and neighbours. `ends` lists [line, from, to]. */
   const lightUp = (world, nodes, ends) => {
     for (const [id, node] of nodes) {
-      node.addEventListener('mouseenter', () => {
+      const light = () => {
         world.classList.add('focus'); node.classList.add('near');
         for (const [line, from, to] of ends) if (from === id || to === id) { line.classList.add('near'); nodes.get(from === id ? to : from).classList.add('near'); }
-      });
-      node.addEventListener('mouseleave', () => { world.classList.remove('focus'); for (const near of world.querySelectorAll('.near')) near.classList.remove('near'); });
+      };
+      const dark = () => { world.classList.remove('focus'); for (const near of world.querySelectorAll('.near')) near.classList.remove('near'); };
+      node.addEventListener('mouseenter', light); node.addEventListener('mouseleave', dark);
+      node.addEventListener('focusin', (event) => { if (event.target.matches(':focus-visible')) { dark(); light(); } }); node.addEventListener('focusout', dark);
     }
   };
 
@@ -124,30 +126,47 @@ window.codeFlowDraw = (() => {
    * Draws a flow as cards.
    * @param on { open: Set of opened folds, card(id), link(link), fold(name), badge(id) } - `badge` may add to the state line
    */
+  const MOST_CHANGES = 4;
   const drawCards = (world, flow, on) => {
+    const row = (id) => {
+      const card = flow.cards[id], found = change(card), badge = found && on.badge?.(id), name = card.whole ? card.name : `${card.name}.${card.method}`;
+      return el('button', { 'data-row': id, 'data-vscode-context': on.context?.(card, id), class: found ? `is-${found.state}` : null, style: tone(card.type), 'aria-label': [name, found && `${found.state}, ${found.added} lines added, ${found.removed} removed`, badge && badge.title].filter(Boolean).join(', '), onclick: () => on.card(id) },
+        el('span', { class: 'kindbar' }), found && stateDot(found.state), name, found && el('span', { class: 'end' }, ...numbers(found.added, found.removed), badge));
+    };
     const fold = (name, ids, closed, opened) => {
-      const open = on.open.has(name), touched = ids.map((id) => change(flow.cards[id])).filter(Boolean);
+      if (!ids.length) return [];
+      const open = on.open.has(name), touched = ids.some((id) => change(flow.cards[id]));
       return [
-        el('button', { class: 'fold', 'data-fold': name, 'aria-expanded': String(open), onclick: () => on.fold(name) }, touched.length > 0 && !open && stateDot('changed'), open ? opened : closed),
-        open && el('div', { class: 'folded' }, ...ids.map((id) => el('button', { 'data-row': id, style: tone(flow.cards[id].type), onclick: () => on.card(id) }, el('span', { class: 'kindbar' }), dot(flow.cards[id]), flow.cards[id].whole ? flow.cards[id].name : `${flow.cards[id].name}.${flow.cards[id].method}`))),
+        el('button', { class: 'fold', 'data-fold': name, 'aria-expanded': String(open), onclick: () => on.fold(name) }, touched && !open && stateDot('changed'), open ? opened : closed),
+        open && el('div', { class: 'folded' }, ...ids.map(row)),
+      ];
+    };
+    /** Changed steps always stand open: they are what one is looking for. Only the others are folded. */
+    const steps = (id, card) => {
+      const folds = card.folds ?? [], touched = [...folds.filter((one) => change(flow.cards[one])), ...(card.deep ?? [])], same = folds.filter((one) => !change(flow.cards[one]));
+      const count = same.length + (card.more ?? 0), name = count === 1 ? card.foldName : card.foldPlural ?? `${card.foldName}s`, rest = touched.slice(MOST_CHANGES);
+      return [
+        touched.length > 0 && el('div', { class: 'folded touched' }, ...touched.slice(0, MOST_CHANGES).map(row)),
+        ...fold(`${id} changes`, rest, `+${rest.length} more ${rest.length === 1 ? 'change' : 'changes'}`, 'Hide more changes'),
+        ...fold(id, same, `+${count} unchanged ${name}`, `Hide unchanged ${name}`),
       ];
     };
     const node = (id) => {
-      const card = flow.cards[id], found = change(card), count = card.foldCount ?? card.folds?.length;
-      const name = count === 1 ? card.foldName : card.foldPlural ?? `${card.foldName}s`;
+      const card = flow.cards[id], found = change(card);
+      const badge = found && on.badge?.(id);
+      const spoken = [card.label ?? TYPES[card.type][0], card.name, card.method, card.via && `through ${card.via}`, card.missing && `${card.missing} not found`, found && `${found.state}, ${found.added} lines added, ${found.removed} removed`, badge && badge.title].filter(Boolean).join(', ');
       return el('div', { class: 'node', 'data-id': id },
-        el('button', { class: 'card', style: tone(card.type), onclick: () => on.card(id) },
+        el('button', { class: `card ${found ? `is-${found.state}` : ''}`, 'aria-label': spoken, 'data-vscode-context': on.context?.(card, id), style: tone(card.type), onclick: () => on.card(id) },
           el('span', { class: 'kind' }, icon(card.type), card.label ?? TYPES[card.type][0]),
           el('span', { class: 'name' }, card.name), el('span', { class: 'method' }, card.method),
           card.via && el('span', { class: 'via' }, `through ${card.via}`),
           card.missing && el('span', { class: 'state missing' }, `${card.missing} not found`),
-          found && el('span', { class: 'state' }, stateDot(found.state), found.state, ...numbers(found.added, found.removed), on.badge?.(id))),
-        ...(card.folds ? fold(id, card.folds, `+${count} ${name}`, `Hide ${name}`) : []),
-        ...(card.deep ? fold(`${id} deep`, card.deep, `+${card.deep.length} deeper ${card.deep.length === 1 ? 'change' : 'changes'}`, 'Hide deeper changes') : []),
+          found && el('span', { class: 'state' }, stateDot(found.state), found.state, ...numbers(found.added, found.removed), badge)),
+        ...steps(id, card),
         ...(card.groups ?? []).flatMap((group) => fold(`${id} ${group.name}`, group.ids, group.closed, group.opened)));
     };
     const nodes = new Map(flow.columns.flat().map((id) => [id, flow.cards[id] ? node(id) : el('div', { class: 'node bend' })])), lines = svg('svg', { width: 1, height: 1 });
-    world.append(lines, ...nodes.values());
+    world.append(...nodes.values(), lines); // the arrows come after the cards for the keyboard, and lie under them
     place(world, nodes, flow.columns, flow.middle, flow.labels ? 96 : 58, flow.labels || flow.close ? 24 : 44);
     const cards = new Map([...nodes].filter(([id]) => flow.cards[id]));
     lightUp(world, cards, flow.links.map((link) => {
@@ -184,9 +203,59 @@ window.codeFlowDraw = (() => {
       stage.addEventListener('pointerup', stop, { once: true });
       stage.addEventListener('pointercancel', stop, { once: true });
     });
+    const KEYS = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] };
+    stage.addEventListener('keydown', (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (KEYS[event.key]) { eye.x += KEYS[event.key][0]; eye.y += KEYS[event.key][1]; look(); }
+      else if (event.key === '+' || event.key === '=') zoom(1.2); else if (event.key === '-') zoom(1 / 1.2); else if (event.key === '0') fit();
+      else return;
+      event.preventDefault();
+    });
+    // What gets the focus by keyboard comes into sight.
+    stage.addEventListener('focusin', (event) => {
+      stage.scrollTop = stage.scrollLeft = 0; // the browser scrolls by itself, and that would move everything twice
+      if (event.target === stage || !event.target.matches(':focus-visible')) return;
+      const box = event.target.getBoundingClientRect(), frame = stage.getBoundingClientRect(), into = (from, to, low, high) => (from < low + 12 ? low + 12 - from : to > high - 12 ? Math.max(high - 12 - to, low + 12 - from) : 0);
+      eye.x += into(box.left, box.right, frame.left, frame.right); eye.y += into(box.top, box.bottom, frame.top, frame.bottom); look();
+    });
     new ResizeObserver(fit).observe(stage);
     return { fit, look, zoom };
   };
 
-  return { $, el, svg, TYPES, tone, icon, check, rows, change, stateDot, dot, numbers, place, wire, lightUp, drawCards, viewport };
+  /** Colours for PHP code, line by line. Other files stay plain. Gives a list of texts and coloured pieces. */
+  const WORDS = 'abstract|and|array|as|bool|break|callable|case|catch|class|clone|const|continue|declare|default|do|echo|else|elseif|empty|enum|extends|false|final|finally|float|fn|for|foreach|function|global|if|implements|instanceof|int|interface|isset|iterable|match|mixed|namespace|never|new|null|object|or|parent|private|protected|public|readonly|require|require_once|return|self|static|string|switch|throw|trait|true|try|unset|use|void|while|yield';
+  const PIECES = new RegExp([
+    '(?<comment>/\\*.*?(?:\\*/|$)|//.*|#(?!\\[).*)', '(?<string>\'(?:\\\\.|[^\'\\\\])*\'?|"(?:\\\\.|[^"\\\\])*"?)', '(?<variable>\\$\\w+)',
+    '(?<number>\\b\\d[\\d_.]*\\b)', `(?<word>(?<![\\w>$\\\\:-])(?:${WORDS})\\b(?!\\s*:(?!:)))`, '(?<call>\\b[a-z_]\\w*(?=\\())', '(?<type>\\b[A-Z]\\w*)',
+  ].join('|'), 'g');
+  const painter = (path) => {
+    let inside = false; // a comment that goes on
+    return (text) => {
+      if (!/\.php$/.test(path)) return [text];
+      const parts = [];
+      let at = 0;
+      const put = (kind, piece) => parts.push(el('span', { class: `t-${kind}` }, piece));
+      if (inside || /^\s*\*/.test(text)) {
+        const end = text.indexOf('*/');
+        inside = inside && end < 0;
+        if (end < 0) return [el('span', { class: 't-comment' }, text)];
+        at = end + 2; put('comment', text.slice(0, at));
+      }
+      PIECES.lastIndex = at;
+      for (let found; (found = PIECES.exec(text));) {
+        if (found.index > at) parts.push(text.slice(at, found.index));
+        const [kind] = Object.entries(found.groups).find(([, piece]) => piece !== undefined);
+        put(kind, found[0]);
+        at = PIECES.lastIndex;
+        if (kind === 'comment' && found[0].startsWith('/*') && !found[0].endsWith('*/')) inside = true;
+      }
+      if (at < text.length) parts.push(text.slice(at));
+      return parts;
+    };
+  };
+
+  /** The ids of everything that changed in a flow, in reading order. */
+  const changesOf = (flow) => [...new Set(flow.columns.flat().flatMap((id) => { const card = flow.cards[id]; return card ? [id, ...(card.folds ?? []), ...(card.deep ?? [])] : []; }))].filter((id) => change(flow.cards[id]));
+
+  return { painter, changesOf, $, el, svg, TYPES, tone, icon, check, rows, change, stateDot, dot, numbers, place, wire, lightUp, drawCards, viewport };
 })();
