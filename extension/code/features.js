@@ -36,12 +36,12 @@ function routes(files, paths = new Paths(files.keys())) {
   const join = (...parts) => parts.map((part) => part.replace(/^\/|\/$/g, '')).filter(Boolean).join('/');
   const contexts = (file, seen = []) => {
     const by = (byTarget.get(file) ?? []).filter((load) => !seen.includes(load.from));
-    if (!by.length) return [{ prefix: /(^|\/)routes\/api\.php$/i.test(file) ? 'api' : '', controller: null }]; // Laravel's own default
-    return by.flatMap((load) => (files.get(load.from).facts.routes.length || byTarget.has(load.from) ? contexts(load.from, [...seen, file]) : [{ prefix: '', controller: null }])
-      .map((outer) => ({ prefix: join(outer.prefix, load.prefix), controller: load.controller ?? outer.controller })));
+    if (!by.length) { const own = /(^|\/)routes\/(api|web)\.php$/i.exec(file)?.[2].toLowerCase(); return [{ prefix: own === 'api' ? 'api' : '', controller: null, middleware: own ? [own] : [] }]; } // Laravel's own default
+    return by.flatMap((load) => (files.get(load.from).facts.routes.length || byTarget.has(load.from) ? contexts(load.from, [...seen, file]) : [{ prefix: '', controller: null, middleware: [] }])
+      .map((outer) => ({ prefix: join(outer.prefix, load.prefix), controller: load.controller ?? outer.controller, middleware: [...outer.middleware, ...load.middleware] })));
   };
   return [...files].flatMap(([file, { facts }]) => (facts?.routes.length
-    ? contexts(file).flatMap((outer) => facts.routes.map((route) => ({ ...route, uri: `/${join(outer.prefix, route.uri)}`, controller: route.controller ?? (route.method ? outer.controller : null), file }))) : []));
+    ? contexts(file).flatMap((outer) => facts.routes.map((route) => ({ ...route, uri: `/${join(outer.prefix, route.uri)}`, controller: route.controller ?? (route.method ? outer.controller : null), middleware: [...outer.middleware, ...route.middleware], file }))) : []));
 }
 
 /** A controller written as text, without its namespace: the class with that name that is nearest to the route file. */
@@ -49,6 +49,22 @@ function controllerOf(route, linker, byShortName) {
   if (!route.controller || linker.class(route.controller)) return route.controller;
   const all = (byShortName.get(shortName(route.controller).toLowerCase()) ?? []).map((found) => ({ found, near: shared(route.file, found.file) })).sort((a, b) => b.near - a.near);
   return all.length && (all.length === 1 || all[0].near > all[1].near) ? all[0].found.name : route.controller;
+}
+
+/** When a command or a job starts by itself: Map(class in lower case, or "class::method" -> "daily at 10:00"). */
+function schedule(files, linker) {
+  const found = new Map(), said = ([name, value]) => {
+    if (name === 'cron' || name === 'at') return `at ${value}`;
+    const text = words(name).toLowerCase().replace(/ at$/, '');
+    return value ? `${text}${/ on$/.test(text) ? '' : ' at'} ${value}` : text;
+  };
+  for (const { facts } of files.values()) for (const { kind, what, method, when } of facts?.schedule ?? []) {
+    const name = kind === 'command' ? linker.command(what) : linker.class(what[1])?.name;
+    if (!name) continue;
+    const id = method ? linker.find(name, method) : name.toLowerCase(), text = when.map(said).join(', ') || 'on a schedule';
+    if (id) found.set(id, found.has(id) && found.get(id) !== text ? `${found.get(id)} and ${text}` : text);
+  }
+  return found;
 }
 
 const insideClass = (version, line) => version.facts.classes.some((found) => found.line <= line && line <= found.end);
@@ -119,8 +135,17 @@ function analyse(world, changes) {
     const id = key ?? `${route.verb} ${route.uri}`;
     if (features.has(id)) continue;
     const starts = key ? [[key, 0], ...linker.requests(key).flatMap((request) => request.methods.map((method) => [method, 1]))] : [];
-    features.set(id, { id, key, route, title: titleOf(route), group: groupOf(route.controller), missing: Boolean(route.controller && !key && linker.ownsAll(route.controller)), starts });
+    const middleware = linker.middleware([...route.middleware, ...(key ? linker.ownMiddleware(key) : [])]);
+    features.set(id, { id, key, route, title: titleOf(route), group: groupOf(route.controller), missing: Boolean(route.controller && !key && linker.ownsAll(route.controller)), starts, middleware });
   }
+  // Commands and scheduled jobs start by themselves.
+  const later = schedule(world.now, linker);
+  const byItself = (key, more) => { if (key && !features.has(key)) features.set(key, { id: key, key, route: null, missing: false, starts: [[key, 0]], byItself: true, ...more }); };
+  for (const found of linker.classes.values()) if (found.command && linker.is(found.name, 'command')) {
+    const when = later.get(found.name.toLowerCase());
+    byItself(linker.find(found.name, 'handle') ?? linker.find(found.name, '__invoke'), { title: found.command, subtitle: `php artisan ${found.command}${when ? `, ${when}` : ''}`, group: 'Commands' });
+  }
+  for (const [name, when] of later) { const found = linker.class(name.split('::')[0]); if (!linker.is(found.name, 'command')) byItself(name.includes('::') ? name : linker.find(found.name, 'handle') ?? linker.find(found.name, '__invoke'), { title: words(shortName(found.name)), subtitle: `${found.file}, ${when}`, group: 'Scheduled' }); }
   // Pages of plain PHP: code that runs by itself, and that no other file includes.
   const included = new Set(linker.includes().map(({ to }) => to));
   for (const file of world.now.keys()) {
@@ -128,11 +153,15 @@ function analyse(world, changes) {
     if (key) features.set(key, { id: key, key, route: null, title: file.split('/').at(-1), subtitle: file, group: `Scripts in ${file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : 'the project folder'}`, missing: false, starts: [[key, 0]] });
   }
 
-  const classUse = new Map(), users = new Map([...changed.keys()].map((key) => [key, []]));
+  const reached = new Map(), classUse = new Map(), users = new Map([...changed.keys()].map((key) => [key, []]));
   for (const feature of features.values()) {
     const classes = new Set();
-    for (const [key, depth] of linker.reach(feature.starts)) { classes.add(key.slice(0, key.lastIndexOf('::'))); if (users.has(key)) users.get(key).push({ feature, depth }); }
-    for (const name of classes) classUse.set(name, (classUse.get(name) ?? 0) + 1);
+    const middleware = new Map(); // it runs for many routes, so it says little about one of them
+    for (const start of feature.middleware?.keys ?? []) { if (!reached.has(start)) reached.set(start, [...linker.reach([[start, 2]])].filter(([key]) => users.has(key))); for (const [key, depth] of reached.get(start)) middleware.set(key, Math.min(depth, middleware.get(key) ?? depth)); }
+    const own = linker.reach(feature.starts);
+    for (const [key, depth] of middleware) if (!own.has(key)) users.get(key).push({ feature, depth });
+    for (const [key, depth] of own) { classes.add(key.slice(0, key.lastIndexOf('::'))); if (users.has(key)) users.get(key).push({ feature, depth }); }
+    if (!feature.byItself) for (const name of classes) classUse.set(name, (classUse.get(name) ?? 0) + 1);
     if (before) for (const [key, depth] of before.reach(feature.starts.filter(([start]) => before.method(start)))) if (changed.get(key)?.state === 'deleted') users.get(key).push({ feature, depth });
   }
 
@@ -145,9 +174,10 @@ function analyse(world, changes) {
     method.uses = by.length;
   }
   // A helper that more than half of all features use says nothing about one of them.
-  const helpers = new Set([...classUse].filter(([, uses]) => features.size >= 10 && uses > features.size / 2).map(([name]) => name));
+  const routed = [...features.values()].filter((feature) => !feature.byItself).length;
+  const helpers = new Set([...classUse].filter(([, uses]) => routed >= 10 && uses > routed / 2).map(([name]) => name));
 
-  linker.stepsOf.clear(); // all steps were needed to follow the features. A drawing needs few, and they are found again quickly
+  linker.stepsOf.clear(); linker.found.clear(); // all steps were needed to follow the features. A drawing needs few, and they are found again quickly
   return { users, linker, before, past, files, tests: changes.length - files.length, changed, features, listed: [...listed], shared: shared.sort((a, b) => b.features.length - a.features.length), other, otherFiles: files.filter((file) => !file.methods.length), helpers };
 }
 

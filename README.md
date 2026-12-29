@@ -27,12 +27,12 @@ To update: `git pull`, `python pack.py`, then the last command with `--force`, a
 
 ## Review your changes
 
-1. **Open Code Flow.** Click its icon in the side bar, or press Shift+Alt+D. The number on the icon counts the changed files that you have not reviewed.
+1. **Open Code Flow.** Click its icon in the side bar, or press Shift+Alt+D. The number on the icon counts the changes that you have not reviewed.
 2. **Pick a feature** in the list, for example "Cancel order". The changed methods are listed under it. A click on one opens exactly that change.
 3. **Click "Start review"** above the diagram. A window shows the first change, with old lines in red and new lines in green.
 4. **Check it.** Click **Reviewed** at the bottom to tick it, or the + or − beside a line to write a note. The circle on a card in the diagram ticks it too.
 5. **Click "Next change"** beside it, or press N. After the last change it goes on to the next feature.
-6. **Look at "Shared code" and "Other changes"** too. Not every change belongs to one feature.
+6. **Click "12 of 40 changes reviewed"** at the top. It shows everything that is still open, also what belongs to no feature. Changed imports and comments do not need a tick of their own.
 7. **Copy your notes** with the button at the top, and paste them into a message.
 
 ![The window with one change](docs/change.png)
@@ -69,6 +69,18 @@ This works for code of your own project. Names from Laravel or other packages, a
 | An arrow | One uses the other. Click it to see the lines of code |
 | A dashed arrow | It runs later or on its own, such as a job or a listener |
 | A word on an arrow | What it is, when it is more than a call: "filled by", "makes", "extends", "runs" |
+
+### Around the controller
+
+| In your code | In the diagram |
+|---|---|
+| Middleware of a route, a group, a controller, `Kernel.php` or `bootstrap/app.php` | One card before the controller, with your own checks under it in their order. Click it to read which ones come from packages |
+| `authorize()`, `Gate::allows()`, `->can()` about a model | The method of the policy that answers |
+| A mail or notification that is made | What it does when it is sent. A dashed arrow if it is queued |
+| An artisan command | In the list under "Commands", with its time, such as "daily at 10:00" |
+| A job in the schedule | In the list under "Scheduled" |
+
+![A route with its middleware, a policy, a notification and a mail](docs/laravel.png)
 
 ### Your own classes
 
@@ -223,8 +235,8 @@ A drawing starts short, so that you can read it. Nothing is left out for good: *
 
 - It reads PHP without running it: no `artisan`, no `.env`, no database. Nothing leaves your computer.
 - It changes nothing in your project, except when you click Stage or Discard.
-- It follows calls into every class, trait and function of your project, whatever the folder or its name: actions, repositories, DTOs, pipelines, helpers. On top of that it knows these parts of Laravel: routes, form requests and rules, bindings, models with relations and scopes, observers, events and listeners, jobs, and resources.
-- Not followed: middleware, policies, your own facades, console commands from the schedule, what a mail or notification does when it is sent, Livewire, Blade views, WordPress hooks and the routes of other frameworks. A change in such a class is still listed under "Other changes", and you can draw the class itself.
+- It follows calls into every class, trait and function of your project, whatever the folder or its name: actions, repositories, DTOs, pipelines, helpers. On top of that it knows these parts of Laravel: routes, middleware, form requests and rules, policies and gates, bindings, models with relations and scopes, observers, events and listeners, jobs, mails, notifications, resources, and commands with their schedule.
+- Not followed: your own facades, Livewire, Blade views, WordPress hooks and the routes of other frameworks. A change in such a class is still listed under "Other changes", and you can draw the class itself.
 - The order of steps is the order in the code, not a recording of a real request.
 
 ## Work on it

@@ -73,6 +73,8 @@ class Story {
   chart(start, route) {
     const { linker, builder } = this, main = this.items(start), items = [];
     const own = (key) => Object.entries(this.flow.cards).find(([id, card]) => id === classOf(key) && card.flow === `method ${key}`)?.[0] ?? (this.cards[key] ??= builder.card(key), key);
+    const gates = this.gates ?? [];
+    if (gates.length) { const rows = gates.map((key) => ({ card: (this.cards[key] ??= builder.card(key), key) })); items.push(...(rows.length > 1 ? [{ loop: `${rows.length} checks of the middleware`, word: 'first', rows }] : rows)); }
     if (route) for (const request of linker.requests(start)) if (request.methods.length) items.push({ card: classOf(request.methods[0]) in this.cards ? classOf(request.methods[0]) : own(request.methods[0]) });
     items.push({ card: own(start) });
     for (const item of main) {
@@ -131,8 +133,8 @@ class Story {
           for (const observer of step.observers) { const own = cardFor(observer); call(model, actor(classOf(observer), own), callName(linker.method(observer).method.name), '', own); }
           continue;
         }
-        const to = actor(classOf(step.to), card), name = linker.method(step.to).method.name, later = step.kind === 'queues' || step.kind === 'triggers';
-        call(from, to, later ? (step.after ? 'after commit' : step.kind === 'triggers' ? step.event.split('\\').at(-1) : 'queued') : name === SCRIPT ? 'includes' : callName(name), later ? 'queued' : '', card);
+        const to = actor(classOf(step.to), card), name = linker.method(step.to).method.name, later = step.kind === 'queues' || step.kind === 'triggers' || Boolean(step.queued);
+        call(from, to, later ? (step.after ? 'after commit' : step.kind === 'triggers' ? step.event.split('\\').at(-1) : 'queued') : step.kind === 'sends' ? 'sends' : step.kind === 'asks' ? `may ${name}?` : name === SCRIPT ? 'includes' : callName(name), later ? 'queued' : '', card);
         if (linker.method(step.to).method.open) { // the interface hands it on to one of its classes: the changed ones, or all if they are few
           const fills = linker.steps(step.to), few = fills.length <= 2 || builder.limit('columns', 0) ? fills : fills.filter((one) => builder.changed.has(one.to));
           for (const one of few) { const own = cardFor(one.to); call(to, actor(classOf(one.to), own), callName(linker.method(one.to).method.name), 'behind', own); }

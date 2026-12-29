@@ -21,7 +21,7 @@
       el('label', {}, el('span', { class: 'hidden' }, 'What to compare'), el('select', { id: 'from', onchange: (event) => ask({ type: 'from', id: event.target.value }) },
         ...compareOptions({ kind: 'now' }))),
       el('button', { id: 'explore', onclick: () => ask({ type: 'choose' }) }, 'Draw a folder or file…'), el('span', { class: 'grow' }), el('button', { id: 'copyNotes', hidden: true, onclick: () => ask({ type: 'copyNotes' }) }),
-      el('div', { class: 'progress' }, el('span', { class: 'track' }, el('span', { class: 'done', id: 'done' })), el('span', { id: 'summary' })), el('button', { id: 'colors', onclick: () => showColors() }, 'Colors'), el('button', { id: 'refresh', onclick: () => ask({ type: 'refresh' }) }, 'Refresh')),
+      el('button', { class: 'progress quiet', id: 'progress', title: 'Show what is still open', onclick: () => pick('left') }, el('span', { class: 'track' }, el('span', { class: 'done', id: 'done' })), el('span', { id: 'summary' })), el('button', { id: 'colors', onclick: () => showColors() }, 'Colors'), el('button', { id: 'refresh', onclick: () => ask({ type: 'refresh' }) }, 'Refresh')),
     el('p', { class: 'message', id: 'message', role: 'status', hidden: true }),
     el('main', {},
       el('section', {}, el('div', { class: 'title' },
@@ -99,7 +99,7 @@
   const COLORS = {
     'Page': { ground: 'Background', bar: 'Top bar', card: 'Cards', control: 'Buttons', edge: 'Borders', ink: 'Text', soft: 'Quiet text', line: 'Arrows', accent: 'Main button and focus' },
     'Changes': { new: 'New', changed: 'Changed', deleted: 'Deleted' },
-    'Types of cards': { plain: 'Route and response', validation: 'Validation', controller: 'Controller', service: 'Service', own: 'Other classes', contract: 'Interface', model: 'Model', observer: 'Observer', job: 'Job' },
+    'Types of cards': { plain: 'Route, response and command', validation: 'Validation', controller: 'Controller', service: 'Service', own: 'Other classes', contract: 'Interface', gate: 'Middleware and policy', model: 'Model', observer: 'Observer', job: 'Job' },
   };
   const NAMES = Object.assign({}, ...Object.values(COLORS)), root = document.documentElement;
   const theme = () => (/light/.test(document.body.className) ? 'light' : 'dark');
@@ -137,7 +137,7 @@
   const nodeOf = (id) => { const name = CSS.escape(id); return inList() ? $(`#page [data-stop="${name}"]`) : world.querySelector(`[data-row="${name}"]`) ?? world.querySelector(`[data-id="${name}"] .card`); };
   /** A row of a list is "file <path>" or "method <key>". */
   const fileIn = (id) => (id.startsWith('file ') ? view.list.files.find((file) => file.path === id.slice(5)) : null);
-  const nameAt = (id) => (inList() ? fileIn(id)?.path.split('/').at(-1) ?? [...view.list.shared, ...view.list.other].find((method) => `method ${method.id}` === id)?.name ?? '' : nameOf(view.flow.cards[id]));
+  const nameAt = (id) => (inList() ? fileIn(id)?.path.split('/').at(-1) ?? allMethods().find((method) => `method ${method.id}` === id)?.name ?? '' : nameOf(view.flow.cards[id]));
   const isDone = (id) => { const card = inList() ? null : view.flow.cards[id], file = card?.whole ? card.fileId : card ? null : fileIn(id)?.id; return file != null ? fileDone(file) : view.review.methods.has(card ? card.key : id.slice(7)); };
 
   const markPlace = () => { for (const node of document.querySelectorAll('.here')) node.classList.remove('here'); if (view.at) nodeOf(view.at)?.classList.add('here'); };
@@ -328,9 +328,19 @@
 
   // ---------- pages ----------
   const tickMark = () => el('span', { class: 'tick on', title: 'Reviewed' }, check());
-  const fileButton = (file) => el('li', {}, el('button', { class: `is-${file.state}`, 'data-vscode-context': JSON.stringify({ webviewSection: 'code', preventDefaultContextMenuItems: true, target: { file: file.id, version: view.version, flow: file.path.endsWith('.php') && file.state !== 'deleted' ? `file ${file.path}` : undefined }, isPlace: true, isChanged: true, hasFlow: file.path.endsWith('.php') && file.state !== 'deleted' }), 'data-file': file.id, 'data-stop': `file ${file.path}`, onclick: () => { mark(`file ${file.path}`); openStop(view.at); } }, stateDot(file.state), el('span', {}, file.path.split('/').at(-1)), ...numbers(file.added, file.removed), file.broken && el('span', { class: 'missing' }, 'has a syntax error'), fileDone(file.id) && tickMark(), el('span', { class: 'where' }, file.path.split('/').slice(0, -1).join('/'))));
+  const fileButton = (file) => el('li', {}, el('button', { class: `is-${file.state}`, 'data-vscode-context': JSON.stringify({ webviewSection: 'code', preventDefaultContextMenuItems: true, target: { file: file.id, version: view.version, flow: file.path.endsWith('.php') && file.state !== 'deleted' ? `file ${file.path}` : undefined }, isPlace: true, isChanged: true, hasFlow: file.path.endsWith('.php') && file.state !== 'deleted' }), 'data-file': file.id, 'data-stop': `file ${file.path}`, onclick: () => { mark(`file ${file.path}`); openStop(view.at); } }, stateDot(file.state), el('span', {}, file.path.split('/').at(-1)), ...numbers(file.added, file.removed), file.broken && el('span', { class: 'missing' }, 'has a syntax error'), fileDone(file.id) && tickMark(), el('span', { class: 'where' }, file.beside && !['files'].includes(view.pick) && 'outside the methods, ', file.path.split('/').slice(0, -1).join('/'))));
   const methodButton = (method) => el('button', { class: `is-${method.state}`, 'data-vscode-context': context({ key: method.id, flow: method.state === 'deleted' ? null : `method ${method.id}` }, method.id), 'data-method': method.id, 'data-stop': `method ${method.id}`, onclick: () => { mark(`method ${method.id}`); openStop(view.at); } }, stateDot(method.state), el('span', {}, method.name), view.review.methods.has(method.id) && tickMark(), el('span', { class: 'where' }, method.features ? `${method.features.length} features` : method.path));
+  /** Every changed method, wherever it is listed. */
+  const allMethods = () => [...new Map([...view.list.groups.flatMap((group) => group.features.flatMap((feature) => feature.changes)), ...view.list.shared, ...view.list.other].map((method) => [method.id, method])).values()];
   const pages = {
+    left: () => {
+      // What was open when this page was opened stays, so that nothing jumps while it is ticked.
+      view.left ??= { methods: allMethods().filter((method) => !view.review.methods.has(method.id)), files: view.list.otherFiles.filter((id) => !fileDone(id)) };
+      const { methods, files } = view.left;
+      return ['Still open', methods.length + files.length ? 'Everything you have not reviewed yet. It stays here while you tick it.' : 'You have reviewed everything.',
+        methods.length > 0 && el('h3', {}, 'Methods'), el('ul', {}, ...methods.map((method) => el('li', {}, methodButton({ ...method, features: undefined })))),
+        files.length > 0 && el('h3', {}, 'Files, and what changed beside the methods'), el('ul', {}, ...files.map((id) => fileButton(view.list.files[id])))];
+    },
     files: () => {
       const folders = new Map();
       for (const file of view.list.files) { const name = file.path.split('/').slice(0, 2).filter((part) => !part.includes('.')).join('/') || 'Project folder'; folders.set(name, [...(folders.get(name) ?? []), file]); }
@@ -424,7 +434,7 @@
     if (!back && view.pick && view.pick !== id) view.past = [...view.past.slice(-30), view.pick];
     // What had the focus is about to go. Then it moves to the title, and a screen reader reads that.
     view.toTitle = !stay && document.hasFocus() && document.activeElement !== document.body;
-    Object.assign(view, { pick: id, at: null, allChanges: false, arrive });
+    Object.assign(view, { pick: id, at: null, allChanges: false, arrive, left: null });
     view.all.clear();
     view.open.clear(); picked(); request(id);
   };
@@ -446,7 +456,7 @@
     failed: ({ text }) => note(`The changes could not be read: ${text}`),
     list: ({ version, list, problem }) => {
       const before = view.popup, seen = popup.open && before?.kind === 'card' && view.trail.length > 0;
-      Object.assign(view, { version, list }); view.leads.clear();
+      Object.assign(view, { version, list, left: null }); view.leads.clear();
       showCompare(list.compare);
       if (view.wanted) { view.pick = view.wanted; view.wanted = null; }
       note(problem?.text, problem?.settings);
@@ -475,10 +485,10 @@
     review: ({ version, methods, open, features, notes }) => {
       if (version !== view.version) return;
       view.review = { methods: new Set(methods), open, features: new Set(features), notes };
-      const done = open.filter((file) => !file.names.length).length, all = open.length;
-      if (view.done !== undefined && done !== view.done) say(`${done} of ${all} files reviewed`);
+      const all = open.reduce((sum, file) => sum + file.of, 0), done = all - open.reduce((sum, file) => sum + file.names.length, 0);
+      if (view.done !== undefined && done !== view.done) say(`${done} of ${all} changes reviewed`);
       view.done = done;
-      $('#summary').textContent = `${done} of ${all} ${all === 1 ? 'file' : 'files'} reviewed`;
+      $('#summary').textContent = `${done} of ${all} ${all === 1 ? 'change' : 'changes'} reviewed`;
       $('#done').style.width = `${all ? (done / all) * 100 : 0}%`;
       $('#copyNotes').hidden = !notes.length; $('#copyNotes').textContent = notes.length === 1 ? 'Copy 1 note' : `Copy ${notes.length} notes`;
       picked();

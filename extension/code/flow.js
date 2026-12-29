@@ -7,9 +7,9 @@ const { shortName } = require('./features');
 const MAX_UNCHANGED = 8, MAX_CALLERS = 6;
 const MOST_SERVICES = 12, MOST_IN_COLUMN = 7, FEW_FILLERS = 3;
 /** What an arrow says when it is more than a call. */
-const WORDS = { makes: 'makes', runs: 'runs', extends: 'extends', 'is filled by': 'filled by' };
+const WORDS = { makes: 'makes', runs: 'runs', extends: 'extends', 'is filled by': 'filled by', asks: 'asks' };
 const MAIN = new Set(['service', 'own', 'contract']); // these get a card of their own
-const NAMES = { observer: 'observer', validation: 'rule', response: 'resource', service: 'class', model: 'model', job: 'job', controller: 'controller', own: 'class', contract: 'interface', helper: 'helper', script: 'script' };
+const NAMES = { observer: 'observer', validation: 'rule', response: 'resource', service: 'class', model: 'model', job: 'job', controller: 'controller', own: 'class', contract: 'interface', gate: 'check', command: 'command', helper: 'helper', script: 'script' };
 const plural = (name) => (name === 'class' ? 'classes' : `${name}s`);
 
 /** The end of a long address. The full one stands in the title. */
@@ -35,12 +35,15 @@ class FlowBuilder {
   }
 
   type(owner) {
+    if (owner.kind === 'class' && (/\\Middleware\\/.test(owner.name) || this.linker.isPolicy(owner.name))) return 'gate';
     if (owner.kind === 'functions' || this.helpers.has(owner.name.toLowerCase())) return 'helper';
     const { name } = owner, { linker } = this;
     if (linker.is(name, 'request') || linker.is(name, 'rule')) return 'validation';
     if (linker.is(name, 'resource')) return 'response';
     if (linker.is(name, 'model') || owner.kind === 'enum' || /\\Models\\/.test(name)) return 'model';
     if (/\\Observers\\/.test(name) || [...linker.observers.values()].some((list) => list.includes(name))) return 'observer';
+    if (linker.is(name, 'command')) return 'command';
+    if (linker.is(name, 'mail') || linker.is(name, 'notification')) return 'job';
     if (linker.is(name, 'job') || /\\(Jobs|Listeners)\\/.test(name)) return 'job';
     if (/\\Controllers\\/.test(name) || this.controllers.has(name.toLowerCase())) return 'controller';
     if (owner.kind === 'interface') return 'contract';
@@ -51,6 +54,8 @@ class FlowBuilder {
   label(owner) {
     const kind = { interface: 'Interface', trait: 'Trait', enum: 'Enum' }[owner.kind];
     if (kind) return kind;
+    if (this.type(owner) === 'gate') return this.linker.isPolicy(owner.name) ? 'Policy' : 'Middleware';
+    for (const [what, label] of [['mail', 'Mail'], ['notification', 'Notification']]) if (this.linker.is(owner.name, what)) return this.linker.is(owner.name, 'queued') ? `${label}, queued` : label;
     if (this.type(owner) !== 'own') return undefined;
     const folder = owner.name.split('\\').slice(1, -1).at(-1);
     return owner.abstract ? 'Abstract class' : folder ? `Class · ${folder}` : 'Class';
@@ -119,17 +124,25 @@ class FlowBuilder {
     const classOf = (key) => key.slice(0, key.lastIndexOf('::'));
 
     if (feature.key) {
+      const { keys: gates = [], others = [] } = feature.middleware ?? {};
+      if (gates.length) { // what runs before anything else
+        const [first] = gates, many = gates.length > 1, line = [route.file, route.line, this.line(route.file, route.line)];
+        place('middleware', 0, () => (many ? { several: true, type: 'gate', label: 'Middleware', name: `${gates.length} checks`, method: 'before the controller', file: route.file, line: route.line, code: ` ${line[2]}`, fileId: this.files.findIndex((file) => file.path === route.file), unknown: 0 } : this.card(first)), gates);
+        cards.middleware.note = `${many ? 'These run first, in this order. ' : ''}${others.length ? `From packages: ${others.join(', ')}.` : ''}`.trim() || undefined;
+        link('route', 'middleware', 'passes', line);
+      } else if (others.length) cards.route.note = `Middleware from packages: ${others.join(', ')}.`;
+      const entry = gates.length ? 'middleware' : 'route';
       const requests = !route ? [] : linker.requests(feature.key).filter((request) => request.methods.length).map(({ name, methods }) => {
         const main = methods.find((key) => this.changed.has(key)) ?? methods[0];
         const id = place(classOf(main), 0, () => this.card(main), [main, ...methods.filter((key) => key !== main && this.changed.has(key))]);
-        link('route', id, 'handles', [route.file, route.line, this.line(route.file, route.line)]);
+        link(entry, id, 'handles', [route.file, route.line, this.line(route.file, route.line)]);
         return { id, name };
       });
       const start = linker.method(feature.key), controller = place(classOf(feature.key), 1, () => this.card(feature.key), [feature.key]);
       const signature = [start.file, start.method.line, this.line(start.file, start.method.line)];
       for (const { id } of requests) link(id, controller, 'handles', signature);
       if (!route) this.callers(feature.key, controller, { cards, columns, link });
-      else if (!requests.length) link('route', controller, 'handles', [route.file, route.line, this.line(route.file, route.line)]);
+      else if (!requests.length) link(entry, controller, 'handles', [route.file, route.line, this.line(route.file, route.line)]);
 
       const steps = this.stepsOf(feature.key), services = [];
       const used = steps.filter((step) => step.kind === 'calls' && this.isMain(step.to, feature.key) && !step.own), names = [...new Set(used.map((step) => classOf(step.to)))];
@@ -148,7 +161,8 @@ class FlowBuilder {
           } else if (step.kind === 'queues' || step.kind === 'triggers') {
             const label = step.kind === 'triggers' ? `Listener of ${shortName(step.event)}` : step.after ? 'Job, queued after commit' : 'Job';
             if (classOf(step.to) !== from) link(from, place(classOf(step.to), 3, () => this.card(step.to, { label }), [step.to]), step.kind, this.at(step));
-          } else if (step.kind === 'answers' && classOf(step.to) !== from) link(from, place(classOf(step.to), 3, () => this.card(step.to), [step.to]), 'answers', this.at(step));
+          } else if (step.kind === 'sends' && classOf(step.to) !== from) link(from, place(classOf(step.to), 3, () => this.card(step.to), [step.to, ...step.also.filter((key) => this.changed.has(key))]), step.queued ? 'queues' : 'sends', this.at(step));
+          else if (step.kind === 'answers' && classOf(step.to) !== from) link(from, place(classOf(step.to), 3, () => this.card(step.to), [step.to]), 'answers', this.at(step));
         }
       };
       outcomes(controller, steps);
@@ -158,7 +172,7 @@ class FlowBuilder {
     }
 
     const used = columns.map((ids, column) => ({ ids, column })).filter(({ ids }) => ids.length);
-    for (const { ids, column } of used) middle.push(column === 0 && route ? ids.at(ids.length > 1 ? 1 : 0) : ids[Math.floor((ids.length - 1) / 2)]);
+    for (const { ids, column } of used) middle.push(column === 0 && route ? ids[Math.min(cards.middleware ? 2 : 1, ids.length - 1)] : ids[Math.floor((ids.length - 1) / 2)]);
     for (const card of Object.values(cards)) delete card.keys;
     return withStory(this, { id: feature.id, title: feature.title, route: route ? `${route.verb} ${route.uri}` : feature.subtitle, cards, columns: used.map(({ ids }) => ids), middle, links: [...links.values()].map((one) => (WORDS[one.kind] ? { ...one, label: WORDS[one.kind] } : one)) }, feature);
   }
@@ -182,6 +196,12 @@ class FlowBuilder {
       if (to === id || main.includes(to) || (!cards[to] && (!wanted(step.to) || !has(column)))) continue;
       if (round === 2 && !cards[to] && columns[column].length >= FEW_FILLERS + 1) continue; // many small helpers would hide the rest
       link(id, place(to, column, () => this.card(step.to, { via: step.via }), [step.to]), step.kind, this.at(step));
+    }
+
+    // A policy that is asked stands beside the classes that are used.
+    for (const id of main) for (const step of cards[id].keys.flatMap((key) => this.stepsOf(key))) {
+      const to = step.kind === 'asks' && classOf(step.to), column = columnOf(id) + 1;
+      if (to && to !== id && (cards[to] || has(column) || this.changed.has(step.to))) link(id, place(to, column, () => this.card(step.to), [step.to]), 'asks', this.at(step));
     }
 
     for (const id of Object.keys(cards)) for (const key of (cards[id].keys ?? []).filter(isOpen)) {
@@ -251,7 +271,8 @@ class FlowBuilder {
       const { keys } = cards[id];
       if (!keys) continue;
       if (cards[id].saved) { for (const key of keys) rows.get(id).push(key); continue; }
-      for (const key of keys.slice(1)) rows.get(id).push(key);
+      for (const key of keys.slice(cards[id].several ? 0 : 1)) rows.get(id).push(key);
+      if (id === 'middleware') continue; // what it does itself is another story: a click on it tells that
       for (const key of keys) for (const step of this.stepsOf(key)) {
         if (step.kind === 'saves') { if (id !== controller) for (const to of step.observers) add(id, to); continue; }
         if (!step.to || (step.kind === 'creates' && !this.changed.has(step.to))) continue;
@@ -289,7 +310,7 @@ class FlowBuilder {
 /** Adds what the flowchart and the sequence diagram need. */
 function withStory(builder, flow, feature) {
   if (!feature.key) return flow;
-  const { Story } = require('./story'), story = new Story(builder, flow);
+  const { Story } = require('./story'), story = Object.assign(new Story(builder, flow), { gates: feature.middleware?.keys });
   return Object.assign(flow, { chart: story.chart(feature.key, feature.route), sequence: story.sequence(feature.key, feature.route) });
 }
 

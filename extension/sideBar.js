@@ -101,17 +101,17 @@ class SideBar {
     })), { message: this.problem, description: list.compare.label });
 
     shared.show(list.shared.map((one) => ({ ...method(one, alone(one, 'shared')), description: `${lines(one)}  in ${amount(one.features.length, 'feature')}`, closed: true, children: one.features.map((feature) => ({ id: feature.id, label: feature.title, icon: 'type-hierarchy-sub', description: feature.group, go: { id: feature.id, change: one.id } })) })), { description: String(list.shared.length) });
-    const file = (id) => {
+    const file = (id, beside) => {
       const one = list.files[id], { names, of } = review.open[id], parts = one.path.split('/');
-      return { id: one.path, label: parts.at(-1), ...state(one.state, !names.length), description: `${lines(one)}  ${parts.slice(0, -1).join('/')}`, tooltip: `${one.path}\n${of - names.length} of ${of} parts reviewed`, spoken: `${one.path}, ${one.state}, ${one.added ?? 0} lines added, ${one.removed ?? 0} removed, ${of - names.length} of ${of} parts reviewed`, go: { id: 'files', file: id }, menu: { kind: 'change', file: id, version: review.version, flow: one.path.endsWith('.php') && one.state !== 'deleted' ? `file ${one.path}` : null } };
+      return { id: one.path, label: parts.at(-1), ...state(one.state, !names.length), description: `${lines(one)}  ${beside && one.beside ? 'outside the methods, ' : ''}${parts.slice(0, -1).join('/')}`, tooltip: `${one.path}\n${of - names.length} of ${of} parts reviewed`, spoken: `${one.path}, ${one.state}, ${one.added ?? 0} lines added, ${one.removed ?? 0} removed, ${of - names.length} of ${of} parts reviewed`, go: { id: 'files', file: id }, menu: { kind: 'change', file: id, version: review.version, flow: one.path.endsWith('.php') && one.state !== 'deleted' ? `file ${one.path}` : null } };
     };
-    other.show([...list.other.map((one) => method(one, alone(one, 'other'))), ...list.otherFiles.map(file)], { description: String(list.other.length + list.otherFiles.length) });
+    other.show([...list.other.map((one) => method(one, alone(one, 'other'))), ...list.otherFiles.map((id) => file(id, true))], { description: String(list.other.length + list.otherFiles.length) });
     files.show(list.files.map((_, id) => file(id)), { description: String(list.files.length) });
     notes.show(review.notes.map((note) => ({ id: note.id, label: note.body.split('\n')[0], icon: note.lost ? 'warning' : 'note', description: `${note.path.split('/').at(-1)}:${note.line}`, tooltip: `${note.path}:${note.line}\n${note.body}`, go: { note: note.id }, menu: { kind: 'note', note: note.id } })), { description: String(review.notes.length) });
 
-    const open = review.open.filter((one) => one.names.length).length;
+    const open = review.open.reduce((sum, one) => sum + one.names.length, 0);
     this.state(list.files.length ? (total ? 'list' : 'noFeatures') : list.hasGit === false ? 'noGit' : 'empty');
-    main.view.badge = open ? { value: open, tooltip: `${amount(open, 'changed file')} not reviewed` } : undefined;
+    main.view.badge = open ? { value: open, tooltip: `${amount(open, 'change')} not reviewed` } : undefined;
   }
 
   /** What a right-click in a list is about. */

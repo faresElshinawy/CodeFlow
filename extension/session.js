@@ -7,7 +7,7 @@ const { Explorer } = require('./code/explore');
 const { SCRIPT } = require('./code/linker');
 const { namesIn } = require('./code/names');
 const { diffRows, count, shorten, toLines } = require('./code/diff');
-const { Ticks } = require('./review/ticks');
+const { Ticks, REST } = require('./review/ticks');
 const { Notes, nearest } = require('./review/notes');
 const { refusal } = require('./review/gitActions');
 const { isRead } = require('./code/files');
@@ -111,7 +111,7 @@ class Session {
   }
 
   list() {
-    const { files, tests, listed, shared, other, otherFiles, changed } = this.model;
+    const { files, tests, listed, shared, other, changed } = this.model;
     const groups = new Map();
     const method = (key) => { const one = changed.get(key), { owner, name, state, file } = one; one.count ??= count(diffRows(one.oldText, one.newText)); return { id: key, name: name === SCRIPT ? file.path.split('/').at(-1) : owner.startsWith('functions in ') ? `${name}()` : `${shortName(owner)}.${name}()`, state, path: file.path, ...one.count }; };
     const inFeature = new Map();
@@ -119,10 +119,10 @@ class Session {
     for (const feature of listed) groups.set(feature.group, [...(groups.get(feature.group) ?? []), { id: feature.id, title: feature.title, changes: (inFeature.get(feature) ?? []).sort((a, b) => a.depth - b.depth).map(({ key }) => method(key)), route: feature.route ? `${feature.route.verb} ${feature.route.uri}` : feature.subtitle }]);
     return {
       compare: { kind: this.compare.kind, label: this.versions.label, detail: this.versions.detail }, hasGit: this.hasGit, tests,
-      files: files.map((file, id) => ({ id, path: file.path, state: file.state, broken: Boolean(file.broken), ...(file.binary ? {} : count(this.rows(file))) })),
+      files: files.map((file, id) => ({ id, path: file.path, state: file.state, broken: Boolean(file.broken), beside: file.methods.length > 0 && this.parts[id].some((part) => part.key === REST), ...(file.binary ? {} : count(this.rows(file))) })),
       groups: [...groups].map(([name, features]) => ({ name, features })).sort((a, b) => a.name.localeCompare(b.name)),
       shared: shared.map(({ key, features }) => ({ ...method(key), features: features.map(({ id, title, group }) => ({ id, title, group })) })),
-      other: other.map(method), otherFiles: otherFiles.map((file) => files.indexOf(file)),
+      other: other.map(method), otherFiles: files.map((_, id) => id).filter((id) => this.parts[id].some((part) => part.key === REST)), // also what changed beside the methods: no feature shows it
     };
   }
 

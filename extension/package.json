@@ -2,7 +2,7 @@
   "name": "code-flow",
   "displayName": "Code Flow",
   "description": "Draws a PHP or Laravel project as a diagram: your Git changes, or any folder, file or method, and how they work together.",
-  "version": "0.9.0",
+  "version": "0.10.1",
   "publisher": "faresElshinawy",
   "license": "MIT",
   "repository": {

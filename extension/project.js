@@ -40,7 +40,7 @@ function page(webview, folder) {
 }
 
 /** Only real colors, for names that exist: { dark: { ground: '#0c0f14' }, light: {} }. */
-const COLOR_NAMES = ['ground', 'bar', 'card', 'control', 'edge', 'ink', 'soft', 'line', 'accent', 'new', 'changed', 'deleted', 'plain', 'validation', 'controller', 'service', 'own', 'contract', 'model', 'observer', 'job'];
+const COLOR_NAMES = ['ground', 'bar', 'card', 'control', 'edge', 'ink', 'soft', 'line', 'accent', 'new', 'changed', 'deleted', 'plain', 'validation', 'controller', 'service', 'own', 'contract', 'gate', 'model', 'observer', 'job'];
 function cleanColors(colors) {
   const clean = (own) => Object.fromEntries(COLOR_NAMES.filter((name) => /^#[0-9a-f]{6}$/i.test(own?.[name] ?? '')).map((name) => [name, own[name].toLowerCase()]));
   return { dark: clean(colors?.dark), light: clean(colors?.light) };
