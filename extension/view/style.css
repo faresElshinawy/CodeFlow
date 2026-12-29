@@ -270,6 +270,7 @@ body.vscode-high-contrast .focus .node:not(.near), body.vscode-high-contrast-lig
 #where { color: var(--soft); margin-left: 5px; overflow-wrap: anywhere; }
 #features { display: flex; align-items: center; gap: 7px; margin-left: auto; }
 #featureCount { min-width: 62px; text-align: center; color: var(--soft); }
+#featureList { max-width: 260px; }
 #jumps { display: flex; flex-wrap: wrap; gap: 7px; max-height: 24vh; overflow: auto; padding: 4px; }
 #changes .main { background: var(--accent); color: var(--on-accent, #fff); font-weight: 600; }
 .jump { display: flex; align-items: center; gap: 7px; font-size: 13px; padding: 4px 11px; }
@@ -286,6 +287,10 @@ body.vscode-high-contrast .focus .node:not(.near), body.vscode-high-contrast-lig
 .t-word { color: light-dark(#7a1fa2, #d8a0df); }
 .t-call { color: light-dark(#6b4e00, #dcdcaa); }
 .t-type { color: light-dark(#0f5e6b, #5fd4bd); }
+.leads { cursor: pointer; border-radius: 3px; }
+.leads:hover, .leads:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.trail { padding: 12px 18px 0; }
+.trail + .top { padding-top: 10px; }
 .info.same { color: var(--ink); }
 
 /* ---------- changes: one thin outline, nothing filled ---------- */

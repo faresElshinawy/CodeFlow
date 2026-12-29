@@ -40,11 +40,22 @@ To update: `git pull`, `python pack.py`, then the last command with `--force`, a
 ### Move around without opening the code
 
 - **‹ Previous** and **Next ›** above the diagram go from change to change. The diagram moves to the changed card and marks it. N and P do the same, and Enter then opens the code.
-- **‹ Previous feature** and **Next feature ›** at the top right go through all changed features, so you do not need the side bar.
+- **‹ Previous feature** and **Next feature ›** at the top right go through all changed features, so you do not need the side bar. The list between them jumps straight to any of them. A ✓ means that you have reviewed it.
 - In "Shared code", "Other changes" and "All changed files" the same buttons and keys go from row to row.
 - "Not in this drawing" beside a name means that this drawing leaves that change out. The Cards drawing always shows it.
 
 ![The current change is marked, and what it is connected to stands out](docs/move.png)
+
+### Follow a name in the code
+
+Names of classes, methods and functions in the window with the code are links, like in an editor. Point at one and it is underlined.
+
+- **Click** a name to see its code in the same window. **← Back** takes you back, step by step.
+- **Alt+click or Ctrl+click** opens its file in the editor.
+
+This works for code of your own project. Names from Laravel or other packages, and calls that cannot be followed for certain, stay plain text.
+
+![A name in the code that can be followed](docs/names.png)
 
 ### What you see in the diagram
 
@@ -146,7 +157,7 @@ To change any of them, click **Colors** at the top of the diagram. You can chang
 |---|---|
 | Shift+Alt+D | Open Code Flow |
 | N, P | Next and previous change. With the window open it shows the code, otherwise the diagram moves there |
-| Tab, Enter | Go to the next card or arrow, and open it |
+| Tab, Enter | Go to the next card, arrow or name in the code, and open it |
 | Arrow keys, + and −, 0 | Move, zoom, and fit the diagram |
 | Escape | Close the window with the change |
 

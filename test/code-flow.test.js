@@ -665,3 +665,50 @@ test('the map holds the changed files, and opens large folders by itself', async
   const names = map.columns.flat().filter((id) => map.cards[id]).map((id) => map.cards[id].name).sort();
   assert.deepEqual(names, ['Names with spaces', 'Services']); // the deleted file is only in the list
 });
+
+test('names in the code lead to classes and methods of the project', async () => {
+  const { sent, session: one } = session(root);
+  await one.refresh(0);
+  const ask = (message) => { one.answer(message); return sent.at(-1); };
+  const RULES = 'method app\\http\\requests\\cancelorder::rules';
+  const rules = ask({ type: 'names', of: 'x', card: RULES });
+  assert.equal(rules.of, 'x');
+  assert.deepEqual(rules.now, { classes: { goodreason: 'class app\\rules\\goodreason' }, calls: {} }); // FormRequest is not in the project
+  const rule = ask({ type: 'see', id: rules.now.classes.goodreason }).card;
+  assert.deepEqual([rule.name, rule.file, rule.isClass, rule.gone, rule.type], ['GoodReason', 'app/Rules/GoodReason.php', true, false, 'validation']);
+  assert.match(rule.code, /^ class GoodReason.*\n.*function validate/);
+  assert.deepEqual(one.place({ card: rules.now.classes.goodreason }), { path: 'app/Rules/GoodReason.php', line: rule.line, change: undefined });
+
+  const { now, old } = ask({ type: 'names', card: CANCEL }), lines = one.textOf('app/Services/OrderService.php', 'new').split('\n'), was = one.textOf('app/Services/OrderService.php', 'old').split('\n');
+  const at = (text, all = lines) => all.findIndex((line) => line.includes(text)) + 1;
+  assert.deepEqual(now.calls[at('->price(')], { map: 'method app\\services\\orderservice::map', price: 'method app\\services\\pricemap::price' });
+  assert.deepEqual(now.calls[at('$this->countIt()')], { countit: 'method app\\services\\countsthings::countit' });
+  assert.equal(now.classes.refundpayment, 'class app\\jobs\\refundpayment');
+  assert.ok(!('oldmath' in now.classes));
+  assert.deepEqual(old.calls[at('OldMath::half', was)], { half: 'method app\\services\\oldmath::half' });
+  assert.equal(old.classes.oldmath, 'class app\\services\\oldmath');
+  const gone = ask({ type: 'see', id: old.classes.oldmath }).card;
+  assert.ok(gone.gone && gone.code.split('\n').every((line) => line[0] === '-') && gone.flow === null);
+  assert.match(ask({ type: 'see', id: old.calls[at('OldMath::half', was)].half }).card.code, /^-class OldMath/m);
+  assert.match(ask({ type: 'see', id: 'class app\\services\\orderservice' }).card.code, /^-\s+OldMath::half[\s\S]*^\+\s+\$this->map/m); // a changed class shows its changes
+  assert.deepEqual(ask({ type: 'names', file: one.model.files.findIndex((file) => file.path === 'app/Services/OrderService.php'), version: one.turn }).now, now);
+});
+
+test('names that are unclear or unknown lead nowhere', async () => {
+  const own = shop();
+  write(own, { 'app/A/Thing.php': '<?php\nnamespace App\\A;\nclass Thing { public static function open() {} }\n', 'app/B/Thing.php': '<?php\nnamespace App\\B;\nclass Thing { public static function open() {} }\n',
+    'app/Two.php': '<?php\nnamespace App;\nuse App\\A\\Thing;\nclass Two { public function go() {\n    Thing::open(); \\App\\B\\Thing::open();\n    return new \\App\\B\\Thing();\n} }\n',
+    'app/Named.php': '<?php\nnamespace App;\nuse App\\A\\Thing as First;\nuse App\\B\\Thing;\nclass Named { public function go() {\n    First::open();\n    Thing::open();\n} }\n' });
+  const { sent, session: one } = session(own);
+  await one.refresh(0);
+  const names = (card) => { one.answer({ type: 'names', card }); return sent.at(-1).now; };
+  assert.deepEqual(names('method app\\two::go'), { classes: {}, calls: { 5: {} } }); // two classes with one name, on one line
+  assert.deepEqual(names('method app\\named::go'), { classes: { first: 'class app\\a\\thing', thing: 'class app\\b\\thing' }, calls: { 6: { open: 'method app\\a\\thing::open' }, 7: { open: 'method app\\b\\thing::open' } } });
+  for (const id of ['class nothing', 'method nothing::here', 'class __proto__', '__proto__', 'constructor', '../../secret', 'class functions in app/names with spaces.php', undefined]) {
+    one.answer({ type: 'see', id });
+    assert.equal(sent.at(-1).card, null, String(id));
+    assert.equal(one.place({ card: String(id) }), null);
+  }
+  one.answer({ type: 'names', card: 'nothing' });
+  assert.equal(sent.at(-1).now, undefined);
+});

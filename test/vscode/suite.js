@@ -37,6 +37,13 @@ exports.run = async () => {
     for (const card of ['app\\services\\orderservice', 'app\\http\\controllers\\ordercontroller', 'app\\services\\orderservice']) await receive({ type: 'open', card });
     assert.equal(vscode.window.tabGroups.all.length, 2);
   });
+  await step('a name in the code opens its file', async () => {
+    for (const [card, file, text] of [['class app\\rules\\goodreason', /GoodReason\.php$/, /class GoodReason/], ['method app\\services\\pricemap::price', /PriceMap\.php$/, /function price/]]) {
+      await receive({ type: 'open', card });
+      const editor = vscode.window.activeTextEditor;
+      assert.match(editor.document.fileName, file); assert.match(editor.document.lineAt(editor.selection.start.line).text, text);
+    }
+  });
   await step('a deleted file opens as it was', async () => {
     await receive({ type: 'open', card: 'app\\services\\oldmath::half' });
     assert.match(vscode.window.activeTextEditor.document.getText(), /class OldMath/);

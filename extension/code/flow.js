@@ -59,6 +59,16 @@ class FlowBuilder {
     };
   }
 
+  /** A card for a whole class, with its code. A class that is gone is shown as it was. */
+  classCard(name) {
+    const now = this.linker.class(name), found = now ?? this.past().class(name);
+    if (!found || found.kind === 'functions') return null;
+    const { file, line, end } = found, fileId = this.files.findIndex((one) => (now ? one.path : one.oldPath) === file), change = this.files[fileId];
+    const all = change ? (change.rows ??= diffRows(change.oldText ?? '', change.newText ?? '')) : null, at = (number) => all.findIndex((row) => row.line === number);
+    const rows = !all ? toLines(this.linker.files.get(file).text).slice(line - 1, end).map((text) => ({ sign: ' ', text })) : now ? all.slice(at(line), at(end) + 1) : all.filter((row) => row.sign === '-' && row.old >= line && row.old <= end);
+    return { isClass: true, type: this.type(found), name: shortName(found.name), method: '', file, line, code: rows.map((row) => row.sign + row.text).join('\n'), oldLine: rows.find((row) => row.old)?.old ?? null, gone: !now, fileId, unknown: 0, flow: now ? `file ${file}` : null };
+  }
+
   /** The steps of a method. Unchanged methods of the same class are replaced by what they do. */
   stepsOf(key, seen = new Set([key])) {
     const own = key.slice(0, key.lastIndexOf('::'));

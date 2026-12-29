@@ -95,11 +95,13 @@ function analyse(world, changes) {
 
   // The code as it was, to see who used a method that is gone.
   let before = null;
-  if ([...changed.values()].some((method) => method.state === 'deleted')) {
+  const past = () => {
+    if (before) return before;
     const past = new Map(world.now);
     for (const file of files) { past.delete(file.path); if (world.old.has(file.oldPath)) past.set(file.oldPath, world.old.get(file.oldPath)); }
-    before = new Linker(past);
-  }
+    return (before = new Linker(past));
+  };
+  if ([...changed.values()].some((method) => method.state === 'deleted')) past();
 
   const byShortName = new Map();
   for (const found of linker.classes.values()) { const name = shortName(found.name).toLowerCase(); byShortName.set(name, [...(byShortName.get(name) ?? []), found]); }
@@ -145,7 +147,7 @@ function analyse(world, changes) {
   // A helper that more than half of all features use says nothing about one of them.
   const helpers = new Set([...classUse].filter(([, uses]) => features.size >= 10 && uses > features.size / 2).map(([name]) => name));
 
-  return { users, linker, before, files, tests: changes.length - files.length, changed, features, listed: [...listed], shared: shared.sort((a, b) => b.features.length - a.features.length), other, otherFiles: files.filter((file) => !file.methods.length), helpers };
+  return { users, linker, before, past, files, tests: changes.length - files.length, changed, features, listed: [...listed], shared: shared.sort((a, b) => b.features.length - a.features.length), other, otherFiles: files.filter((file) => !file.methods.length), helpers };
 }
 
 module.exports = { analyse, routes, words, shortName };
