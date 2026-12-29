@@ -5,6 +5,7 @@ const { analyse } = require('./code/features');
 const { FlowBuilder } = require('./code/flow');
 const { Explorer } = require('./code/explore');
 const { SCRIPT } = require('./code/linker');
+const { namesIn } = require('./code/names');
 const { diffRows, count, shorten, toLines } = require('./code/diff');
 const { Ticks } = require('./review/ticks');
 const { Notes, nearest } = require('./review/notes');
@@ -148,6 +149,24 @@ class Session {
 
   rows(file) { return (file.rows ??= diffRows(file.oldText ?? '', file.newText ?? '')); }
 
+  /** The card an id stands for: one of the drawing, a changed method, or what a name in the code leads to: "class ..." or "method ...". */
+  cardOf(id) {
+    const { changed, linker } = this.model, [, kind, name] = /^(class|method) (.*)$/s.exec(id) ?? [];
+    if (this.flow && Object.hasOwn(this.flow.cards, id)) return this.flow.cards[id];
+    if (changed.has(id)) return this.builder.card(id);
+    if (kind === 'class') return this.builder.classCard(name);
+    return kind && (linker.method(name) || changed.has(name)) ? this.builder.card(name) : null;
+  }
+
+  /** Where the names in the code of a card or a changed file lead, for the lines as they are and as they were. */
+  names({ card, file, version }) {
+    const { linker, past, files, changed } = this.model, found = card !== undefined ? this.cardOf(card) : version === this.turn ? files[file] : null, path = found?.file ?? found?.path;
+    if (!path || found.folder) return null;
+    const change = files.find((one) => one.path === path || one.oldPath === path), old = change?.oldText != null ? namesIn(past(), change.oldPath) : null;
+    for (const names of Object.values(old?.calls ?? {})) for (const [name, id] of Object.entries(names)) if (!linker.method(id.slice(7)) && !changed.has(id.slice(7))) delete names[name];
+    return { now: namesIn(linker, change?.path ?? path), old };
+  }
+
   /** Answers one message of the screen. Everything is asked for by id; an id that is not known is ignored. */
   answer(message) {
     if (!this.model) return;
@@ -159,7 +178,9 @@ class Session {
       if (flow) this.show(message.id, flow); else this.send({ type: 'gone', id: message.id });
     } else if (message.type === 'method' && this.model.changed.has(message.id)) {
       this.send({ type: 'card', id: message.id, card: this.builder.card(message.id) });
-    } else if (message.type === 'file' && message.version === this.turn && this.model.files[message.id]) {
+    } else if (message.type === 'see') this.send({ type: 'seen', id: message.id, card: this.cardOf(String(message.id)) });
+    else if (message.type === 'names') this.send({ type: 'names', of: message.of, ...this.names(message) });
+    else if (message.type === 'file' && message.version === this.turn && this.model.files[message.id]) {
       const file = this.model.files[message.id], noted = this.notes.all.filter((note) => (note.at ?? null) === this.version && note.path === (note.side === 'old' ? file.oldPath : file.path));
       const keep = (row) => noted.some((note) => note.line === (note.side === 'old' ? row.old : row.line));
       this.send({ type: 'file', id: message.id, file: { refusal: refusal(file, this.compare.kind), path: file.path, oldPath: file.oldPath, state: file.state, binary: file.binary, ...count(this.rows(file)), rows: file.binary ? [] : shorten(this.rows(file), keep) } });
@@ -174,7 +195,7 @@ class Session {
   place({ card, link, at, file, version, note }) {
     const noted = note !== undefined ? this.notes.all.find((one) => one.id === note) : null;
     if (noted) return { at: noted.at ?? null, path: noted.path, line: noted.line, old: noted.side === 'old', change: this.model?.files.find((one) => (noted.side === 'old' ? one.oldPath : one.path) === noted.path) };
-    const found = card !== undefined ? this.flow?.cards[card] ?? (this.model?.changed.has(card) ? this.builder.card(card) : null) : null;
+    const found = card !== undefined ? this.model && this.cardOf(String(card)) : null;
     const line = link !== undefined ? this.flow?.links[link]?.at[at] : null;
     if (found?.folder) return null;
     if (found) return { path: found.file, line: found.line, change: this.model.files[found.fileId] };

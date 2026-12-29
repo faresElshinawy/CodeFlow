@@ -127,7 +127,7 @@ window.codeFlowDraw = (() => {
   /** One step as a single line: under a card, or in a branch of the flowchart. */
   const rowOf = (flow, id, on) => {
     const card = flow.cards[id], found = change(card), badge = found && on.badge?.(id), name = card.whole || card.type === 'script' ? card.name : `${card.name}.${card.method}`;
-    return el('button', { 'data-row': id, 'data-vscode-context': on.context?.(card, id), class: found ? `is-${found.state}` : null, style: tone(card.type), 'aria-label': [name, found && `${found.state}, ${found.added} lines added, ${found.removed} removed`, badge && badge.title].filter(Boolean).join(', '), onclick: () => on.card(id) },
+    return el('button', { 'data-row': id, 'data-vscode-context': on.context?.(card, id), class: found ? `is-${found.state}` : null, style: tone(card.type), 'aria-label': [name, found && `${found.state}, ${found.added} lines added, ${found.removed} removed`, badge && (badge.getAttribute('aria-label') ?? badge.title)].filter(Boolean).join(', '), onclick: () => on.card(id) },
       el('span', { class: 'kindbar' }), found && stateDot(found.state), name, found && el('span', { class: 'end' }, ...numbers(found.added, found.removed), badge));
   };
 
@@ -159,7 +159,7 @@ window.codeFlowDraw = (() => {
     const node = (id) => {
       const card = flow.cards[id], found = change(card);
       const badge = found && on.badge?.(id);
-      const spoken = [card.label ?? TYPES[card.type][0], card.name, card.method, card.via && `through ${card.via}`, card.missing && `${card.missing} not found`, found && `${found.state}, ${found.added} lines added, ${found.removed} removed`, badge && badge.title].filter(Boolean).join(', ');
+      const spoken = [card.label ?? TYPES[card.type][0], card.name, card.method, card.via && `through ${card.via}`, card.missing && `${card.missing} not found`, found && `${found.state}, ${found.added} lines added, ${found.removed} removed`, badge && (badge.getAttribute('aria-label') ?? badge.title)].filter(Boolean).join(', ');
       return el('div', { class: 'node', 'data-id': id },
         el('button', { class: `card ${found ? `is-${found.state}` : ''}`, 'aria-label': spoken, 'data-vscode-context': on.context?.(card, id), style: tone(card.type), onclick: () => on.card(id) },
           el('span', { class: 'kind' }, icon(card.type), card.label ?? TYPES[card.type][0]),

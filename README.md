@@ -30,8 +30,8 @@ To update: `git pull`, `python pack.py`, then the last command with `--force`, a
 1. **Open Code Flow.** Click its icon in the side bar, or press Shift+Alt+D. The number on the icon counts the changed files that you have not reviewed.
 2. **Pick a feature** in the list, for example "Cancel order". The changed methods are listed under it. A click on one opens exactly that change.
 3. **Click "Start review"** above the diagram. A window shows the first change, with old lines in red and new lines in green.
-4. **Check it.** Click **Reviewed** to tick it, or the + or − beside a line to write a note.
-5. **Click "Next change"**, or press N. After the last change it goes on to the next feature.
+4. **Check it.** Click **Reviewed** at the bottom to tick it, or the + or − beside a line to write a note. The circle on a card in the diagram ticks it too.
+5. **Click "Next change"** beside it, or press N. After the last change it goes on to the next feature.
 6. **Look at "Shared code" and "Other changes"** too. Not every change belongs to one feature.
 7. **Copy your notes** with the button at the top, and paste them into a message.
 
@@ -39,12 +39,25 @@ To update: `git pull`, `python pack.py`, then the last command with `--force`, a
 
 ### Move around without opening the code
 
-- **‹ Previous** and **Next ›** above the diagram go from change to change. The diagram moves to the changed card and marks it. N and P do the same, and Enter then opens the code.
-- **‹ Previous feature** and **Next feature ›** at the top right go through all changed features, so you do not need the side bar.
+- **‹** and **›** beside "Change 2 of 6" go from change to change. The diagram moves to the changed card and marks it. N and P do the same, and Enter then opens the code.
+- **‹** and **›** beside the title go through all changed features, so you do not need the side bar.
+- **The title itself is a list.** Click it to jump straight to any changed feature. A ✓ means that you have reviewed it.
+- **All 6 changes** shows every change of the feature. A click on one opens its code.
 - In "Shared code", "Other changes" and "All changed files" the same buttons and keys go from row to row.
 - "Not in this drawing" beside a name means that this drawing leaves that change out. The Cards drawing always shows it.
 
 ![The current change is marked, and what it is connected to stands out](docs/move.png)
+
+### Follow a name in the code
+
+Names of classes, methods and functions in the window with the code are links, like in an editor. Point at one and it is underlined.
+
+- **Click** a name to see its code in the same window. **← Back** takes you back, step by step.
+- **Alt+click or Ctrl+click** opens its file in the editor.
+
+This works for code of your own project. Names from Laravel or other packages, and calls that cannot be followed for certain, stay plain text.
+
+![A name in the code that can be followed](docs/names.png)
 
 ### What you see in the diagram
 
@@ -58,7 +71,7 @@ To update: `git pull`, `python pack.py`, then the last command with `--force`, a
 
 ### Three ways to draw a feature
 
-The buttons beside the title switch between them. Your choice is remembered.
+The buttons at the top right switch between them. Your choice is remembered.
 
 | Drawing | It answers |
 |---|---|
@@ -142,11 +155,13 @@ To change any of them, click **Colors** at the top of the diagram. You can chang
 
 ## Keyboard
 
+The **Keys** button at the bottom shows these too.
+
 | Key | What it does |
 |---|---|
 | Shift+Alt+D | Open Code Flow |
 | N, P | Next and previous change. With the window open it shows the code, otherwise the diagram moves there |
-| Tab, Enter | Go to the next card or arrow, and open it |
+| Tab, Enter | Go to the next card, arrow or name in the code, and open it |
 | Arrow keys, + and −, 0 | Move, zoom, and fit the diagram |
 | Escape | Close the window with the change |
 
@@ -178,7 +193,8 @@ A first look at a very large project takes a few seconds. After that, only chang
 
 - It reads PHP without running it: no `artisan`, no `.env`, no database. Nothing leaves your computer.
 - It changes nothing in your project, except when you click Stage or Discard.
-- Middleware, Blade views, WordPress hooks and the routes of other frameworks are not in the diagram.
+- It follows calls into every class, trait and function of your project, whatever the folder or its name: actions, repositories, DTOs, pipelines, helpers. On top of that it knows these parts of Laravel: routes, form requests and rules, bindings, models with relations and scopes, observers, events and listeners, jobs, and resources.
+- Not followed: middleware, policies, your own facades, console commands from the schedule, what a mail or notification does when it is sent, Livewire, Blade views, WordPress hooks and the routes of other frameworks. A change in such a class is still listed under "Other changes", and you can draw the class itself.
 - The order of steps is the order in the code, not a recording of a real request.
 
 ## Work on it
