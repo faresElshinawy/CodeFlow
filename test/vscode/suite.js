@@ -70,6 +70,65 @@ exports.run = async () => {
     fs.appendFileSync(path.join(root, 'docs/orders.yaml'), 'more: 1\n');
     await until('the new text', () => session.model.files.find((file) => file.path === 'docs/orders.yaml')?.newText.includes('more'));
   });
+  const SERVICE = 'app/Services/OrderService.php', full = path.join(root, SERVICE), read = (file = full) => fs.readFileSync(file, 'utf8');
+  const file = (name) => session.model.files.findIndex((one) => one.path === name), message = (type, name) => ({ type, file: file(name), version: session.turn });
+  const asked = []; let agree = false;
+  current().confirm = async (...question) => { asked.push(question.join(' ')); return agree; };
+
+  await step('a note from the popup appears in the editor', async () => {
+    await receive({ type: 'note', file: file(SERVICE), version: session.turn, side: 'new', line: 12, body: 'Is this right?' });
+    const [thread] = [...current().editorNotes.threads.values()];
+    assert.equal(thread.uri.fsPath.toLowerCase(), full.toLowerCase());
+    assert.equal(thread.range.start.line, 11);
+    assert.equal(thread.comments[0].body.value.replace(/&nbsp;/g, ' '), 'Is this right?');
+  });
+  await step('a note from the editor is saved, edited and deleted', async () => {
+    const { editorNotes } = current(), thread = editorNotes.controller.createCommentThread(vscode.Uri.file(full), new vscode.Range(2, 0, 2, 0), []);
+    await vscode.commands.executeCommand('codeFlow.saveNote', { thread, text: 'from the editor' });
+    const note = await until('the note', () => session.notes.all.find((one) => one.body === 'from the editor'));
+    assert.equal(note.line, 3);
+    const comment = () => editorNotes.threads.get(note.id)?.comments[0];
+    await vscode.commands.executeCommand('codeFlow.editNote', comment());
+    assert.equal(comment().mode, vscode.CommentMode.Editing);
+    await vscode.commands.executeCommand('codeFlow.keepNote', { ...comment(), body: 'changed' });
+    assert.equal(session.notes.all.find((one) => one.id === note.id).body, 'changed');
+    await vscode.commands.executeCommand('codeFlow.deleteNote', comment());
+    assert.ok(!session.notes.all.some((one) => one.id === note.id) && !comment());
+  });
+  await step('all notes are copied', async () => {
+    let copied; current().copy = async (text) => { copied = text; }; // not into the real clipboard
+    await receive({ type: 'copyNotes' });
+    assert.match(copied, /OrderService\.php:12\n> .*\nIs this right\?/);
+  });
+  await step('ticks and notes are in the storage of the workspace', () => { receive({ type: 'tick', file: file(SERVICE), version: session.turn, on: true }); assert.ok(session.ticks.store.get('ticks', []).length); assert.equal(session.ticks.store.get('notes', []).length, 1); });
+  await step('cancelling a discard changes nothing', async () => { const text = read(); await receive(message('discard', SERVICE)); assert.equal(asked.length, 1); assert.equal(read(), text); });
+  await step('unsaved text stops a discard', async () => {
+    agree = true;
+    const document = await vscode.workspace.openTextDocument(full), edit = new vscode.WorkspaceEdit(), text = read();
+    edit.insert(document.uri, new vscode.Position(0, 0), ' '); await vscode.workspace.applyEdit(edit);
+    await receive(message('discard', SERVICE));
+    assert.equal(asked.length, 1); assert.equal(read(), text); assert.ok(document.isDirty);
+    await vscode.window.showTextDocument(document); await vscode.commands.executeCommand('workbench.action.files.revert');
+  });
+  await step('stage, then discard keeps the staged part', async () => {
+    await receive(message('stage', SERVICE));
+    await until('staged', () => { const one = session.model.files[file(SERVICE)]; return one?.staged && !one.unstaged; });
+    const staged = read();
+    await receive(message('discard', SERVICE)); // staged only: refused
+    assert.equal(asked.length, 1); assert.equal(read(), staged);
+    fs.appendFileSync(full, '// more\n');
+    await until('the new line', () => session.model.files[file(SERVICE)]?.unstaged);
+    await receive(message('discard', SERVICE));
+    assert.match(asked.at(-1), /The staged part stays/); await until('the file', () => read() === staged);
+  });
+  await step('a deleted file comes back, a new one goes, also with spaces in the name', async () => {
+    await receive(message('discard', 'app/Services/OldMath.php')); await until('the old file', () => fs.existsSync(path.join(root, 'app/Services/OldMath.php')));
+    await until('the list', () => file('app/Services/OldMath.php') < 0);
+    await receive(message('discard', 'app/Services/NewThing.php')); await until('the new file to go', () => !fs.existsSync(path.join(root, 'app/Services/NewThing.php')));
+    await until('the list', () => file('app/Services/NewThing.php') < 0);
+    await receive(message('discard', 'app/Names with spaces.php')); await until('the file with spaces', () => read(path.join(root, 'app/Names with spaces.php')).includes('return 1'));
+    assert.ok(read(path.join(root, 'docs/orders.yaml')).includes('more'), 'other files are left alone');
+  });
   await step('closing the panel stops everything', async () => { current().panel.dispose(); assert.equal(current(), null); });
   await step('a folder can be drawn with the panel closed', async () => {
     await vscode.commands.executeCommand('codeFlow.showPlace', vscode.Uri.file(path.join(root, 'app', 'Models')));

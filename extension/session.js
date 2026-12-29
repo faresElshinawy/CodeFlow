@@ -4,15 +4,24 @@ const { Index } = require('./code/index');
 const { analyse } = require('./code/features');
 const { FlowBuilder } = require('./code/flow');
 const { Explorer } = require('./code/explore');
-const { diffRows, count, shorten } = require('./code/diff');
+const { diffRows, count, shorten, toLines } = require('./code/diff');
+const { Ticks } = require('./review/ticks');
+const { Notes, nearest } = require('./review/notes');
+const { refusal } = require('./review/gitActions');
 
 const shortName = (name) => name.split('\\').at(-1);
 
 class Session {
-  /** @param send gets every message for the screen */
-  constructor(repository, php, send, wait = 300) {
+  /**
+   * @param send  gets every message for the screen
+   * @param store keeps ticks and notes: { get(key, otherwise), update(key, value) }
+   */
+  constructor(repository, php, send, store = { get: (_, otherwise) => otherwise, update() {} }, wait = 300) {
     Object.assign(this, { repository, send, wait, from: 'HEAD', turn: 0, model: null, flow: null });
     this.index = new Index(php);
+    this.ticks = new Ticks(store);
+    this.notes = new Notes(store);
+    this.onNotes = () => {};
     this.ready = new Promise((resolve) => { this.isReady = resolve; });
   }
 
@@ -47,7 +56,10 @@ class Session {
       this.builder = new FlowBuilder(this.model);
       this.explorer = new Explorer(this.model, this.builder);
       this.flow = null;
+      this.parts = this.model.files.map((file) => Ticks.parts(file, this.model.changed));
+      this.notes.follow((path, side) => this.textOf(path, side));
       this.send({ type: 'list', version: turn, list: this.list(), problem });
+      this.review();
       this.isReady();
     } catch (error) {
       if (turn === this.turn && !signal.aborted) this.send({ type: 'failed', text: error.message.split('\n')[0] });
@@ -70,6 +82,51 @@ class Session {
     };
   }
 
+  textOf(path, side) {
+    const file = this.model.files.find((one) => (side === 'old' ? one.oldPath : one.path) === path);
+    return (side === 'old' ? file?.oldText : file?.newText ?? this.model.linker.files.get(path)?.text) ?? undefined;
+  }
+
+  /** Tells the screen what is reviewed, and all notes. */
+  review() {
+    const { files, changed, users } = this.model, methods = new Set();
+    const open = this.parts.map((parts) => parts.filter((part) => { const ticked = this.ticks.has(part); if (ticked) methods.add(part.key); return !ticked; }).map((part) => part.name));
+    const features = new Map();
+    for (const [key, by] of users) for (const { feature } of by) features.set(feature.id, (features.get(feature.id) ?? true) && methods.has(key));
+    this.send({
+      type: 'review', version: this.turn, methods: [...methods].filter((key) => changed.has(key)), open: open.map((names, id) => ({ names, of: this.parts[id].length })),
+      features: [...features].filter(([, done]) => done).map(([id]) => id),
+      notes: this.notes.all.map((note) => ({ ...note, file: files.findIndex((file) => (note.side === 'old' ? file.oldPath : file.path) === note.path) })),
+    });
+    this.onNotes(this.notes.all);
+  }
+
+  /** Ticks a method, or everything in a file. */
+  tick({ method, file, on, version }) {
+    let parts = null;
+    if (method !== undefined) { const id = this.model.files.indexOf(this.model.changed.get(method)?.file); parts = this.parts[id]?.filter((part) => part.key === method); }
+    else if (version === this.turn) parts = this.parts[file];
+    if (parts?.length) { this.ticks.set(parts, Boolean(on)); this.review(); }
+  }
+
+  /**
+   * A new note: { path, side, line, body }, or { file, version, side, line, body, seen } from the screen. `seen` is the text
+   * of the line it was written on: the file may have changed while the note was typed.
+   */
+  addNote({ path, file, version, side, line, body, seen }) {
+    if (!['old', 'new'].includes(side) || typeof body !== 'string') return;
+    const found = version === this.turn ? this.model.files[file] : null, place = path ?? (side === 'old' ? found?.oldPath : found?.path);
+    const lines = place ? toLines(this.textOf(place, side)) : [];
+    if (typeof seen === 'string' && lines[line - 1]?.trim() !== seen.trim()) line = nearest(lines, seen, line) || line;
+    const text = typeof seen === 'string' ? seen : lines[line - 1];
+    if (text === undefined || !Number.isInteger(line) || line < 1) return;
+    this.notes.add({ path: place, side, line, text, body });
+    this.notes.follow((one, which) => this.textOf(one, which));
+    this.review();
+  }
+
+  changeNote(id, body) { if (body === undefined) this.notes.remove(id); else if (typeof body === 'string') this.notes.edit(id, body); this.review(); }
+
   rows(file) { return (file.rows ??= diffRows(file.oldText ?? '', file.newText ?? '')); }
 
   /** Answers one message of the screen. Everything is asked for by id; an id that is not known is ignored. */
@@ -84,15 +141,20 @@ class Session {
     } else if (message.type === 'method' && this.model.changed.has(message.id)) {
       this.send({ type: 'card', id: message.id, card: this.builder.card(message.id) });
     } else if (message.type === 'file' && message.version === this.turn && this.model.files[message.id]) {
-      const file = this.model.files[message.id];
-      this.send({ type: 'file', id: message.id, file: { path: file.path, oldPath: file.oldPath, state: file.state, binary: file.binary, ...count(this.rows(file)), rows: file.binary ? [] : shorten(this.rows(file)) } });
-    }
+      const file = this.model.files[message.id], noted = this.notes.all.filter((note) => note.path === (note.side === 'old' ? file.oldPath : file.path));
+      const keep = (row) => noted.some((note) => note.line === (note.side === 'old' ? row.old : row.line));
+      this.send({ type: 'file', id: message.id, file: { refusal: refusal(file, this.from), path: file.path, oldPath: file.oldPath, state: file.state, binary: file.binary, ...count(this.rows(file)), rows: file.binary ? [] : shorten(this.rows(file), keep) } });
+    } else if (message.type === 'tick') this.tick(message);
+    else if (message.type === 'note') this.addNote({ ...message, path: undefined });
+    else if (message.type === 'changeNote') this.changeNote(message.id, message.body);
   }
 
   show(asked, flow) { this.flow = flow; this.send({ type: 'flow', asked, flow }); }
 
   /** The place in the project that an id stands for: { path, line, change }. */
-  place({ card, link, at, file, version }) {
+  place({ card, link, at, file, version, note }) {
+    const noted = note !== undefined ? this.notes.all.find((one) => one.id === note) : null;
+    if (noted) return { path: noted.path, line: noted.line, old: noted.side === 'old', change: this.model?.files.find((one) => (noted.side === 'old' ? one.oldPath : one.path) === noted.path) };
     const found = card !== undefined ? this.flow?.cards[card] ?? (this.model?.changed.has(card) ? this.builder.card(card) : null) : null;
     const line = link !== undefined ? this.flow?.links[link]?.at[at] : null;
     if (found?.folder) return null;

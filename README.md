@@ -4,7 +4,7 @@ A VS Code extension that draws a Laravel project as a diagram. It shows your Git
 
 ![A feature drawn as workflow cards](docs/extension.png)
 
-> **Status: first working version.** It draws your changes, folders, files and methods as cards, and opens files and diffs. The other drawing styles, ticks and notes exist only on the [design page](#try-the-design-page) so far. The [roadmap](#roadmap) lists what comes next.
+> **Status: working, not finished.** It draws your changes, folders, files and methods as cards, and helps you review them. The other drawing styles exist only on the [design page](#try-the-design-page) so far. The [roadmap](#roadmap) lists what comes next.
 
 ## Install
 
@@ -51,6 +51,27 @@ To update, run `git pull` and repeat the steps, with `--force` at the end of the
 | Move and zoom | Drag the background, and scroll. "Fit" shows everything again |
 
 The diagram refreshes when you save a file or when something changes in Git.
+
+### Review your changes
+
+![The popup of a whole file, with a tick and a note](docs/review.png)
+
+| To do this | Do that |
+|---|---|
+| Mark a method as reviewed | Click its card, then "Reviewed" |
+| Mark a whole file as reviewed | Click its card, then "Whole file" and "Reviewed" |
+| Write a note | In the popup, click the + or − beside a line. In the editor or a diff, click the + beside the line number |
+| Find your notes again | Click "Notes" on the left |
+| Send your notes to someone | Click "Copy notes" at the top and paste them |
+| Stage a file | Click its card, then "Whole file" and "Stage" |
+| Throw away the changes in a file | Click its card, then "Whole file" and "Discard…" |
+
+- **A tick belongs to one method.** A file counts as reviewed when all its changed parts are ticked. When the code of a method changes, its tick goes away by itself. Staging does not clear it.
+- **A note follows its line** when the code above it changes. If the line itself is gone, the note says so.
+- Notes show in the editor while the Code Flow tab is open. They are kept when you close it.
+- **Discard always asks first** and tells you how many lines you lose. What you have staged stays. It stops when the file has text that is not saved.
+- Stage and Discard work only with "Uncommitted changes" at the top.
+- Ticks and notes stay in VS Code on your computer. They are never written into your project.
 
 ### See any folder, file or method
 
@@ -158,14 +179,14 @@ The page draws one feature of an invented online shop. Nothing you do on it chan
 - [x] **2. First working version.** Reads your uncommitted changes and draws them as cards, with popup, open file and open diff
 - [x] **3. Explore the code.** Right-click a folder, file or method to see its flow, changed or not
 - [ ] **4. Other styles.** Flowchart, sequence and map inside VS Code
-- [ ] **5. Review.** Ticks, notes, stage and discard
+- [x] **5. Review.** Ticks, notes, stage and discard
 - [ ] **6. Commit and branch.** Draw one commit, or a whole branch against another
 
 ### What the extension does and does not do
 
 - It reads PHP and Laravel code without running it: no `artisan`, no `.env`, no database.
 - It works on your computer only and sends nothing anywhere.
-- It only reads your project and your Git history. It changes neither.
+- It only reads your project and your Git history. The two exceptions are the buttons Stage and Discard.
 - It does not guess. When the code does not say which class a call goes to, the popup says so.
 - Middleware and Blade views are not part of the diagram.
 - The order of steps is the order in the code, not a recording of a real request.
@@ -178,6 +199,7 @@ extension/
   session.js        reads the project, refreshes, answers the screen
   changes.js        which files differ from a commit
   code/             reads PHP and works out which method calls which
+  review/           ticks, notes, stage and discard
   view/             the screen
   lib/php-parser/   nikic/php-parser 5.10.0, with its licence
 design/             the design page and its invented shop

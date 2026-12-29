@@ -34,10 +34,11 @@ window.codeFlowDraw = (() => {
 
   // ---------- cards ----------
   const rows = (card) => {
-    let line = card.line;
+    let line = card.line, old = card.oldLine ?? null;
+    const next = () => (old === null ? null : old++);
     return card.code.split('\n').map((text) => {
       const sign = text[0] === '+' || text[0] === '-' ? text[0] : ' ';
-      return { sign, line: sign === '-' ? null : line++, text: text.slice(1) };
+      return { sign, line: sign === '-' ? null : line++, old: sign === '+' ? null : next(), text: text.slice(1) };
     });
   };
   /** How a card changed, or null. */

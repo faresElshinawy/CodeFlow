@@ -1,4 +1,5 @@
-// Line differences between two texts, as rows: { sign: ' ' | '+' | '-', line, text }. `line` counts in the new text.
+// Line differences between two texts, as rows: { sign: ' ' | '+' | '-', line, old, text }. `line` counts in the new
+// text and `old` in the old one.
 
 const toLines = (text) => (text ? text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n') : []);
 
@@ -30,17 +31,17 @@ function walkBack(trace, x, y) {
   return pairs.reverse();
 }
 
-function diffRows(oldText, newText, firstLine = 1) {
+function diffRows(oldText, newText, firstLine = 1, firstOld = 1) {
   const a = toLines(oldText), b = toLines(newText), rows = [];
   let start = 0, endA = a.length, endB = b.length;
   while (start < endA && start < endB && a[start] === b[start]) start++;
   while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
 
   let x = 0, y = 0;
-  const keep = () => { rows.push({ sign: ' ', line: firstLine + y, text: b[y] }); x++; y++; };
+  const keep = () => { rows.push({ sign: ' ', line: firstLine + y, old: firstOld + x, text: b[y] }); x++; y++; };
   const upTo = (toX, toY) => {
-    while (x < toX) rows.push({ sign: '-', line: null, text: a[x++] });
-    while (y < toY) rows.push({ sign: '+', line: firstLine + y, text: b[y++] });
+    while (x < toX) { rows.push({ sign: '-', line: null, old: firstOld + x, text: a[x] }); x++; }
+    while (y < toY) { rows.push({ sign: '+', line: firstLine + y, old: null, text: b[y] }); y++; }
   };
   while (x < start) keep();
   for (const [i, j] of matches(a.slice(start, endA), b.slice(start, endB))) { upTo(start + i, start + j); keep(); }
@@ -51,10 +52,10 @@ function diffRows(oldText, newText, firstLine = 1) {
 
 const count = (rows) => ({ added: rows.filter((row) => row.sign === '+').length, removed: rows.filter((row) => row.sign === '-').length });
 
-/** Leaves out long stretches without changes. A gap is one row with the sign '…'. */
-function shorten(rows, around = 3) {
+/** Leaves out long stretches without changes, but not the rows that `keep` wants. A gap is one row with the sign '…'. */
+function shorten(rows, keep = () => false, around = 3) {
   const near = new Uint8Array(rows.length);
-  rows.forEach((row, index) => { if (row.sign !== ' ') near.fill(1, Math.max(0, index - around), index + around + 1); });
+  rows.forEach((row, index) => { if (row.sign !== ' ' || keep(row)) near.fill(1, Math.max(0, index - around), index + around + 1); });
   const short = [];
   rows.forEach((row, index) => {
     if (near[index]) short.push(row);
