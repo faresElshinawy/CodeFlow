@@ -1,0 +1,257 @@
+// The flow of any folder, file or method, changed or not. An id says what to draw: "folder app/Services", "files app/Services"
+// (only those directly in it), "file app/X.php" or "method class::name". Ids are only looked up in what was read before, so an unknown one gives nothing.
+
+const { count, diffRows } = require('./diff');
+const { shortName } = require('./features');
+
+const MANY_FILES = 15; // from here on, a folder shows its subfolders as blocks
+const MANY_LOOSE = 6; // more files than this beside the blocks get a block of their own
+const MAX_CARDS = 28, MAX_SIDE = 7, MAX_ROWS = 30, MAX_LINES = 40, MAX_IN_COLUMN = 7, MAX_LINKS = 32;
+const LOOSE = 'loose files';
+const folderOf = (file) => file.slice(0, file.lastIndexOf('/'));
+const bare = (file) => file.split('/').at(-1).replace(/\.php$/, '');
+
+/** Links between files: Map("from|to" -> { from, to, kinds, at }). Naming a class is a weaker link than using it. */
+function fileLinks(linker) {
+  const links = new Map(), lines = new Map();
+  const line = (file, number) => { if (!lines.has(file)) lines.set(file, linker.files.get(file).text.split(/\r?\n/)); return (lines.get(file)[number - 1] ?? '').trim(); };
+  const add = (from, to, kind, number) => {
+    if (!to || from === to) return;
+    const id = `${from}|${to}`, link = links.get(id) ?? { from, to, kinds: new Set(), at: [] };
+    link.kinds.add(kind);
+    if (link.at.length < MAX_LINES && !link.at.some((one) => one[1] === number)) link.at.push([from, number, line(from, number)]);
+    links.set(id, link);
+  };
+  for (const key of linker.keys()) {
+    const { file } = linker.method(key);
+    for (const step of linker.steps(key)) {
+      if (step.kind === 'saves') add(file, linker.class(step.model)?.file, 'saves', step.line);
+      else add(file, linker.method(step.to).file, step.kind, step.line);
+    }
+  }
+  for (const found of linker.classes.values()) {
+    for (const parent of [found.parent, ...found.interfaces, ...found.traits]) if (parent) add(found.file, linker.class(parent)?.file, 'is a kind of', found.line);
+    for (const type of Object.values(found.properties)) if (type?.[0] === 'class') {
+      const target = linker.class(type[1]);
+      if (target && linker.files.get(found.file).facts.mentions[target.name]) add(found.file, target.file, 'receives', linker.files.get(found.file).facts.mentions[target.name]);
+    }
+  }
+  for (const [file, { facts }] of linker.files) for (const [name, number] of Object.entries(facts?.mentions ?? {})) {
+    const to = linker.class(name)?.file;
+    if (to && !links.has(`${file}|${to}`)) add(file, to, 'names', number);
+  }
+  return [...links.values()].map((link) => ({ ...link, weak: link.kinds.size === 1 && link.kinds.has('names') }));
+}
+
+/** Columns from left to right in the direction of the links, with free places ("bends") for lines that skip a column. */
+function layout(ids, links) {
+  const out = new Map(ids.map((id) => [id, []])), linked = new Set();
+  for (const link of links) { out.get(link.from).push(link.to); linked.add(link.from).add(link.to); }
+
+  // In a circle, some links must run backwards. This order (Eades, Lin and Smyth) keeps their weight low; without circles
+  // there are none.
+  const left = new Set(linked), first = [], last = [];
+  const weigh = (id) => links.reduce((sum, { from, to, weight = 1 }) => {
+    if (from === id && left.has(to)) { sum.out += weight; } else if (to === id && left.has(from)) sum.into += weight;
+    return sum;
+  }, { out: 0, into: 0 });
+  while (left.size) {
+    const all = [...left].map((id) => ({ id, ...weigh(id) }));
+    const end = all.find((one) => !one.out), next = end ?? all.find((one) => !one.into) ?? all.reduce((a, b) => (b.out - b.into > a.out - a.into ? b : a));
+    end ? last.unshift(next.id) : first.push(next.id);
+    left.delete(next.id);
+  }
+  const order = [...first, ...last], turn = new Map(order.map((id, index) => [id, index]));
+  const back = new Set(links.filter((link) => turn.get(link.from) > turn.get(link.to)).map((link) => `${link.from}|${link.to}`));
+
+  const column = new Map();
+  for (const id of order) column.set(id, 0);
+  for (const id of order) for (const to of out.get(id)) if (!back.has(`${id}|${to}`)) column.set(to, Math.max(column.get(to), column.get(id) + 1));
+  // Starts move next to what they use, so their lines stay short.
+  for (const id of [...order].reverse()) {
+    const next = out.get(id).filter((to) => !back.has(`${id}|${to}`)).map((to) => column.get(to));
+    if (next.length && !links.some((link) => link.to === id && !back.has(`${link.from}|${id}`))) column.set(id, Math.min(...next) - 1);
+  }
+
+  let columns = [];
+  for (const id of order) (columns[column.get(id)] ??= []).push(id);
+  columns = columns.filter(Boolean).flatMap((list) => { // a tall column becomes a few shorter ones
+    const parts = Math.ceil(list.length / MAX_IN_COLUMN), size = Math.ceil(list.length / parts);
+    return Array.from({ length: parts }, (_, part) => list.slice(part * size, (part + 1) * size)).filter((part) => part.length);
+  });
+
+  const at = new Map(columns.flatMap((list, index) => list.map((id) => [id, index]))), near = new Map();
+  const join = (a, b) => { for (const [one, other] of [[a, b], [b, a]]) near.set(one, [...(near.get(one) ?? []), other]); };
+  const drawn = links.map((link, index) => {
+    const [from, to] = [at.get(link.from), at.get(link.to)], step = Math.sign(to - from), bends = [];
+    for (let place = from + step; step && place !== to; place += step) { const id = `bend ${index} ${place}`; columns[place].push(id); at.set(id, place); bends.push(id); }
+    [link.from, ...bends, link.to].reduce((a, b) => { join(a, b); return b; });
+    return { ...link, bends };
+  });
+
+  // Everything moves towards the middle of its neighbours, a few times from left to right and back.
+  const rank = new Map();
+  const number = (list) => list.forEach((id, index) => rank.set(id, index - (list.length - 1) / 2));
+  columns.forEach(number);
+  for (let round = 0; round < 8; round++) {
+    for (const index of round % 2 ? columns.map((_, i) => columns.length - 1 - i) : columns.keys()) {
+      const wish = new Map(columns[index].map((id) => {
+        const others = (near.get(id) ?? []).filter((other) => (round % 2 ? at.get(other) > index : at.get(other) < index)).map((other) => rank.get(other));
+        return [id, others.length ? others.reduce((a, b) => a + b, 0) / others.length : rank.get(id)];
+      }));
+      columns[index].sort((a, b) => wish.get(a) - wish.get(b));
+      number(columns[index]);
+    }
+  }
+
+  const alone = ids.filter((id) => !linked.has(id));
+  for (let index = 0; index < alone.length; index += MAX_IN_COLUMN) columns.push(alone.slice(index, index + MAX_IN_COLUMN));
+  return { columns, middle: columns.map((list) => list[(list.length - 1) >> 1]), links: drawn };
+}
+
+class Explorer {
+  constructor(model, builder) { Object.assign(this, { model, builder, linker: model.linker }); }
+
+  get links() { return (this.all ??= fileLinks(this.linker)); }
+
+  /** Folders and files to choose from. */
+  places() {
+    const files = [...this.linker.files.keys()], folders = new Set();
+    for (const file of files) for (let folder = folderOf(file); folder.includes('/') || folder; folder = folder.includes('/') ? folderOf(folder) : '') folders.add(folder);
+    return { folders: [...folders].sort(), files: files.sort() };
+  }
+
+  /** The id for a place in the project: the method on that line, or else the file or folder. */
+  find(place, line) {
+    const entry = this.linker.files.get(place);
+    if (!entry) return [...this.linker.files.keys()].some((file) => file.startsWith(`${place}/`)) ? `folder ${place}` : null;
+    if (line) for (const found of [...(entry.facts?.classes ?? []), { name: `functions in ${place}`, methods: entry.facts?.functions ?? [] }]) {
+      for (const method of found.methods) if (method.line <= line && line <= method.end) return `method ${this.linker.find(found.name, method.name) ?? `${found.name}::${method.name}`.toLowerCase()}`;
+    }
+    return `file ${place}`;
+  }
+
+  build(id, names = false) {
+    const [, kind, name] = /^(folder|files|file|method) (.+)$/.exec(id) ?? [];
+    if (kind === 'method') return this.method(id, name);
+    if (kind === 'file') return this.linker.files.has(name) ? this.file(id, name) : null;
+    return kind ? this.folder(id, name, names, kind === 'files') : null;
+  }
+
+  method(id, key) {
+    if (!this.linker.method(key)) return null;
+    const feature = this.model.features.get(key);
+    if (feature) return { ...this.builder.build(feature), id };
+    const { class: owner, method, file } = this.linker.method(key), users = this.linker.users().get(key) ?? [];
+    const title = owner.kind === 'functions' ? `${method.name}()` : `${shortName(owner.name)}.${method.name}()`;
+    return { ...this.builder.build({ id, key, title, subtitle: `${file}:${method.line}${users.length ? '' : '. No use of it was found.'}` }), id };
+  }
+
+  /** A card for a whole file. Its popup lists the methods. */
+  card(file, more) {
+    const { facts } = this.linker.files.get(file), main = facts?.classes[0], fileId = this.model.files.findIndex((one) => one.path === file), change = this.model.files[fileId];
+    const methods = [...(facts?.classes ?? []).flatMap((found) => found.methods.map((method) => [found.name, method])), ...(facts?.functions ?? []).map((method) => [`functions in ${file}`, method])]
+      .map(([owner, method]) => { const key = `${owner.toLowerCase()}::${method.name.toLowerCase()}`; return { id: `method ${key}`, name: `${method.name}()`, state: this.model.changed.get(key)?.state }; });
+    const kinds = { interface: 'Interface', trait: 'Trait', enum: 'Enum' };
+    return {
+      whole: true, flow: `file ${file}`, type: file.startsWith('routes/') ? 'route' : main ? this.builder.type(this.linker.class(main.name)) : 'helper', ...(kinds[main?.kind] && { label: kinds[main.kind] }),
+      name: main ? shortName(main.name) : bare(file), method: methods.length === 1 ? '1 method' : `${methods.length} methods`, methods, file, line: main?.line ?? 1, fileId, unknown: 0,
+      ...(change && { state: change.state, ...count(change.rows ??= diffRows(change.oldText ?? '', change.newText ?? '')) }), ...more,
+    };
+  }
+
+  file(id, file) {
+    const cards = { [file]: this.card(file) }, columns = [[], [file], []];
+    const strong = (link) => (link.weak ? 1 : 0), side = (pick) => this.links.filter(pick).sort((a, b) => strong(a) - strong(b) || b.at.length - a.at.length);
+    const users = side((link) => link.to === file), uses = side((link) => link.from === file), links = [];
+    const put = (list, column, other, name, many) => {
+      for (const link of list.slice(0, MAX_SIDE)) {
+        const node = `${column} ${link[other]}`; // a file can stand on both sides
+        cards[node] = this.card(link[other]);
+        columns[column].push(node);
+        links.push({ from: column ? file : node, to: column ? node : file, kind: [...link.kinds].join(', '), at: link.at });
+      }
+      const rest = list.slice(MAX_SIDE);
+      if (rest.length) this.group(cards, file, name, rest.map((link) => link[other]), `+${rest.length} more ${many}`);
+    };
+    put(users, 0, 'from', 'users', users.length === MAX_SIDE + 1 ? 'that uses it' : 'that use it');
+    put(uses, 2, 'to', 'uses', 'it uses');
+    const used = columns.filter((list) => list.length);
+    const text = `${file}. Used by ${users.length} ${users.length === 1 ? 'file' : 'files'}, uses ${uses.length}.`;
+    return { id, title: cards[file].name, route: text, up: `folder ${folderOf(file)}`, close: true, cards, columns: used, middle: used.map((list) => list[(list.length - 1) >> 1]), links };
+  }
+
+  group(cards, id, name, files, closed) {
+    const shown = files.slice(0, MAX_ROWS);
+    for (const file of shown) cards[`row ${file}`] ??= this.card(file);
+    (cards[id].groups ??= []).push({ name, ids: shown.map((file) => `row ${file}`), closed, opened: files.length > shown.length ? `Hide (the first ${shown.length} are shown)` : 'Hide' });
+  }
+
+  folder(id, folder, names, direct = false) {
+    const files = [...this.linker.files.keys()].filter((file) => (direct ? folderOf(file) === folder : file.startsWith(`${folder}/`)));
+    if (!files.length) return null;
+    // Files of a subfolder stand together in one block, unless the folder is small.
+    const inside = (file) => { const rest = file.slice(folder.length + 1); return rest.includes('/') ? `${folder}/${rest.split('/')[0]}` : null; };
+    const blocks = !direct && files.length > MANY_FILES && files.some(inside), loose = blocks && files.filter((file) => !inside(file)).length > MANY_LOOSE;
+    const node = (file) => (blocks && inside(file)) || (loose ? LOOSE : file);
+    const nodes = new Map();
+    for (const file of files) nodes.set(node(file), [...(nodes.get(node(file)) ?? []), file]);
+    if (nodes.size === 1 && !nodes.has(files[0]) && !loose) return this.folder(id, [...nodes.keys()][0], names); // only one subfolder: go straight in
+
+    const joined = new Map(), outside = new Map([...nodes.keys()].map((name) => [name, { users: new Map(), uses: new Map() }]));
+    const known = new Set(files);
+    for (const link of this.links) {
+      if (link.weak && !names) continue;
+      const [from, to] = [known.has(link.from) && node(link.from), known.has(link.to) && node(link.to)];
+      if (from && to && from !== to) {
+        const key = `${from}|${to}`, found = joined.get(key) ?? { from, to, kinds: new Set(), at: [], total: 0 };
+        for (const kind of link.kinds) found.kinds.add(kind);
+        found.at.push(...link.at.slice(0, MAX_LINES - found.at.length)); found.total += link.at.length;
+        joined.set(key, found);
+      } else if (from && !to) outside.get(from).uses.set(link.to, true);
+      else if (to && !from) outside.get(to).users.set(link.from, true);
+    }
+
+    const weight = new Map([...nodes.keys()].map((name) => [name, 0]));
+    for (const link of joined.values()) for (const name of [link.from, link.to]) weight.set(name, weight.get(name) + 1);
+    const changed = (name) => nodes.get(name).some((file) => this.model.files.some((one) => one.path === file));
+    const all = [...nodes.keys()].sort((a, b) => changed(b) - changed(a) || (nodes.get(b).length > 1) - (nodes.get(a).length > 1) || weight.get(b) - weight.get(a)), shown = all.slice(0, MAX_CARDS);
+
+    const cards = {};
+    for (const name of shown) {
+      cards[name] = known.has(name) ? this.card(name) : this.block(name === LOOSE ? folder : name, nodes.get(name), name === LOOSE);
+      const { users, uses } = outside.get(name);
+      if (users.size) this.group(cards, name, 'users', [...users.keys()], `Used by ${users.size} outside`);
+      if (uses.size) this.group(cards, name, 'uses', [...uses.keys()], `Uses ${uses.size} outside`);
+    }
+    const links = [...joined.values()].filter((link) => cards[link.from] && cards[link.to]).map((link) => ({ ...link, weight: link.total })).sort((a, b) => b.total - a.total);
+    // Too many lines hide everything. The strongest stay, and the strongest one of every card.
+    const met = new Set(), strongest = links.length <= MAX_LINKS ? links : links.filter((link, index) => {
+      const fresh = !met.has(link.from) || !met.has(link.to);
+      met.add(link.from).add(link.to);
+      return fresh || index < MAX_LINKS;
+    });
+    const drawn = layout(shown, strongest);
+    const rest = all.length - shown.length;
+    return {
+      id: `${direct ? 'files' : 'folder'} ${folder}`, title: folder.split('/').at(-1), route: `${folder}, ${files.length} ${files.length === 1 ? 'file' : 'files'}${direct ? ' directly in it' : ''}`,
+      up: direct ? `folder ${folder}` : folder.includes('/') ? `folder ${folderOf(folder)}` : null,
+      names, canName: true, labels: true, cards, columns: drawn.columns, middle: drawn.middle,
+      note: [
+        rest > 0 && `${shown.length} of ${all.length} are drawn: first the changed ones and the folders, then those with the most links. "Draw a folder or file" finds the others.`,
+        strongest.length < links.length && `The ${strongest.length} strongest of ${links.length} arrows are drawn.`,
+      ].filter(Boolean).join(' ') || null,
+      links: drawn.links.map(({ from, to, kinds, at, total, bends }) => ({ from, to, bends, at, kind: [...kinds].join(', '), label: total > 1 ? String(total) : null })),
+    };
+  }
+
+  block(folder, files, loose) {
+    const types = files.map((file) => this.card(file).type), type = types.sort((a, b) => types.filter((one) => one === b).length - types.filter((one) => one === a).length)[0];
+    const inside = new Set(files), changes = this.model.files.filter((file) => (loose ? inside.has(file.path) : file.path.startsWith(`${folder}/`)));
+    return {
+      whole: true, folder: true, flow: `${loose ? 'files' : 'folder'} ${folder}`, type, label: loose ? 'Directly in this folder' : 'Folder', name: loose ? 'Other files' : folder.split('/').at(-1), method: `${files.length} ${files.length === 1 ? 'file' : 'files'}${changes.length ? `, ${changes.length} changed` : ''}`, file: folder, line: 1, fileId: -1, unknown: 0,
+    };
+  }
+}
+
+module.exports = { Explorer, layout };

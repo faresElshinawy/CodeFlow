@@ -1,9 +1,11 @@
-// The screen of the extension. It asks for everything by id and never sends a file path.
+// The screen of the extension. It asks for everything by id. The extension looks an id up in what it has read, so an
+// id can never lead to another file.
 {
   const { $, el, icon, rows, stateDot, numbers, change, drawCards, viewport } = window.codeFlowDraw;
   const vscode = acquireVsCodeApi();
   const view = { version: 0, list: null, pick: null, flow: null, open: new Set(), popup: null, ...vscode.getState() };
-  view.open = new Set();
+  view.open = new Set(); view.past = [];
+  const isPlace = (id) => /^(folder|files|file|method) /.test(id ?? '');
   const ask = (message) => vscode.postMessage(message);
   const remember = () => vscode.setState({ pick: view.pick, from: view.from });
 
@@ -11,10 +13,10 @@
     el('header', {}, el('h1', {}, 'Code Flow'),
       el('label', {}, el('span', { class: 'hidden' }, 'What to compare'), el('select', { id: 'from', onchange: (event) => { view.from = event.target.value; remember(); ask({ type: 'from', id: view.from }); } },
         el('option', { value: 'now' }, 'Uncommitted changes'), el('option', { value: 'last' }, 'Last commit and uncommitted'))),
-      el('span', { class: 'grow' }), el('span', { id: 'summary' }), el('button', { id: 'refresh', onclick: () => ask({ type: 'refresh' }) }, 'Refresh')),
+      el('button', { id: 'explore', onclick: () => ask({ type: 'choose' }) }, 'Draw a folder or file…'), el('span', { class: 'grow' }), el('span', { id: 'summary' }), el('button', { id: 'refresh', onclick: () => ask({ type: 'refresh' }) }, 'Refresh')),
     el('p', { class: 'message', id: 'message', role: 'status', hidden: true }),
     el('main', {}, el('nav', { id: 'list', 'aria-label': 'What to look at' }),
-      el('section', {}, el('div', { class: 'title' }, el('h2', { id: 'title' }), el('p', { id: 'route' })),
+      el('section', {}, el('div', { class: 'title' }, el('div', { class: 'names' }, el('button', { id: 'back', hidden: true, onclick: () => { const id = view.past.pop(); if (id) pick(id, true); } }, '← Back'), el('h2', { id: 'title' }), el('button', { id: 'up', hidden: true, onclick: () => pick(view.flow.up) }, 'Folder above'), el('label', { id: 'names', hidden: true }, el('input', { type: 'checkbox', id: 'byName', onchange: (event) => { view.names = event.target.checked; request(view.pick); } }), 'Also show files that only name each other')), el('p', { id: 'route' }), el('p', { id: 'note', hidden: true })),
         el('div', { id: 'stage' }, el('div', { id: 'world' })), el('div', { id: 'page', hidden: true }),
         el('footer', {}, el('span', { class: 'key new' }, 'New'), el('span', { class: 'key changed' }, 'Changed'), el('span', { class: 'key deleted' }, 'Deleted'), el('span', {}, 'No dot: not changed'), el('span', { class: 'grow' }),
           el('span', { class: 'zoom' }, el('button', { id: 'out', 'aria-label': 'Zoom out' }, '−'), el('button', { id: 'fit' }, 'Fit'), el('button', { id: 'in', 'aria-label': 'Zoom in' }, '+'))))),
@@ -41,12 +43,22 @@
     el('button', { 'aria-pressed': String(!whole), onclick: () => whole && showCard(view.popup.id, view.popup.card) }, 'This method'),
     el('button', { id: 'whole', 'aria-pressed': String(whole), onclick: () => ask({ type: 'file', id: card.fileId, version: view.version }) }, 'Whole file'));
 
+  const flowButton = (card) => card.flow && card.flow !== view.pick && el('button', { id: 'showFlow', onclick: () => { popup.close(); pick(card.flow); } }, 'Show its flow');
+  /** A whole file: its methods, each of which can be drawn. */
+  const showWhole = (id, card) => present(head(card.type, card.name, card.file, card.state && card),
+    el('div', { class: 'actions' }, el('button', { class: 'main', onclick: () => { popup.close(); ask({ type: 'open', card: id }); } }, 'Open file'), flowButton(card),
+      card.fileId >= 0 && el('button', { id: 'whole', onclick: () => ask({ type: 'file', id: card.fileId, version: view.version }) }, 'Show changes')),
+    el('p', { class: 'info' }, card.methods.length ? 'Its methods. Click one to see its flow.' : 'This file has no methods.'),
+    el('ul', { class: 'at' }, ...card.methods.map((method) => el('li', {}, el('button', { onclick: () => { popup.close(); pick(method.id); } }, el('code', {}, method.state && stateDot(method.state), ` ${method.name}`))))));
+
   const showCard = (id, card) => {
+    if (card.folder) return pick(card.flow);
     view.popup = { kind: 'card', id, card };
+    if (card.whole) return showWhole(id, card);
     const found = change(card), target = { card: id };
     present(head(card.type, card.type === 'route' ? view.flow.route : `${card.name}.${card.method}`, card.file, found),
       el('div', { class: 'actions' }, el('button', { class: 'main', onclick: () => { popup.close(); ask({ type: 'open', ...target }); } }, card.gone ? 'Open old file' : 'Open file'),
-        found && el('button', { onclick: () => { popup.close(); ask({ type: 'compare', ...target }); } }, 'Open diff'), scope(false, card)),
+        found && el('button', { onclick: () => { popup.close(); ask({ type: 'compare', ...target }); } }, 'Open diff'), flowButton(card), scope(false, card)),
       card.note && el('p', { class: 'info' }, card.note),
       card.missing && el('p', { class: 'info missing' }, `The route leads to ${card.missing}, and the project has no such method.`),
       card.gone && el('p', { class: 'info' }, 'This method was removed. This is the code as it was.'),
@@ -61,7 +73,7 @@
     const target = { file: id, version: view.version };
     present(head(card?.type, file.path.split('/').at(-1), file.path === file.oldPath ? file.path : `${file.oldPath} → ${file.path}`, file),
       el('div', { class: 'actions' }, el('button', { class: 'main', onclick: () => { popup.close(); ask({ type: 'open', ...target }); } }, file.state === 'deleted' ? 'Open old file' : 'Open file'),
-        file.state === 'changed' && el('button', { onclick: () => { popup.close(); ask({ type: 'compare', ...target }); } }, 'Open diff'), card && scope(true, card)),
+        file.state === 'changed' && el('button', { onclick: () => { popup.close(); ask({ type: 'compare', ...target }); } }, 'Open diff'), card && !card.whole && scope(true, card)),
       file.binary ? el('p', { class: 'info' }, 'This file is not text, or it is too large to show.') : codeRows(file.rows));
   };
 
@@ -88,22 +100,28 @@
       view.list.otherFiles.length > 0 && el('h3', {}, 'Files'), el('ul', {}, ...view.list.otherFiles.map((id) => fileButton(view.list.files[id])))],
   };
 
+  const titleRow = (flow) => {
+    $('#back').hidden = !view.past.length;
+    $('#up').hidden = !flow?.up;
+    $('#names').hidden = !flow?.canName; $('#byName').checked = Boolean(view.names);
+    $('#note').hidden = !flow?.note; $('#note').textContent = flow?.note ?? '';
+  };
   const mode = (page) => { $('#page').hidden = !page; $('#stage').hidden = page; $('.zoom').hidden = page; };
   const showPage = () => {
     const [title, info, ...content] = pages[view.pick]();
     $('#title').textContent = title; $('#route').textContent = info;
-    mode(true);
+    mode(true); titleRow();
     $('#page').replaceChildren(...content.filter(Boolean));
   };
   const empty = () => {
     $('#title').textContent = ''; $('#route').textContent = '';
-    mode(true);
+    mode(true); titleRow();
     $('#page').replaceChildren(el('div', { class: 'empty' }, el('b', {}, 'No changes'), view.list.from === 'HEAD' ? 'There is nothing uncommitted. Choose "Last commit and uncommitted" at the top to see your latest commit.' : 'There is nothing to compare here.', view.list.tests > 0 && ` ${view.list.tests} changed test files are not shown.`));
   };
 
   const drawFlow = (refit) => {
     $('#title').textContent = view.flow.title; $('#route').textContent = view.flow.route;
-    mode(false);
+    mode(false); titleRow(view.flow);
     world.replaceChildren(); world.className = '';
     drawCards(world, view.flow, {
       open: view.open, link: showLink, card: (id) => showCard(id, view.flow.cards[id]),
@@ -113,7 +131,11 @@
   };
 
   // ---------- left list ----------
-  const pick = (id) => { view.pick = id; view.open.clear(); remember(); drawList(); id in pages ? showPage() : ask({ type: 'feature', id }); };
+  const request = (id) => (id in pages ? showPage() : ask(isPlace(id) ? { type: 'explore', id, names: Boolean(view.names) } : { type: 'feature', id }));
+  const pick = (id, back) => {
+    if (!back && view.pick && view.pick !== id) view.past = [...view.past.slice(-30), view.pick];
+    view.pick = id; view.open.clear(); remember(); drawList(); request(id);
+  };
   const entry = (label, id, count, title) => el('button', { 'data-pick': id, title, 'aria-current': String(view.pick === id), onclick: () => pick(id) }, el('span', {}, label), count != null && el('span', { class: 'count' }, count));
   const drawList = () => {
     const { files, groups, shared, other, otherFiles } = view.list, many = groups.reduce((sum, group) => sum + group.features.length, 0) > 60;
@@ -136,15 +158,19 @@
       note(problem?.text, problem?.settings);
       $('#summary').textContent = `${list.files.length} changed ${list.files.length === 1 ? 'file' : 'files'}`;
       const features = list.groups.flatMap((group) => group.features), shown = view.flow?.id === view.pick;
-      if (!(view.pick in pages) && !features.some(({ id }) => id === view.pick) && !shown) view.pick = features[0]?.id ?? 'files';
+      if (!(view.pick in pages) && !isPlace(view.pick) && !features.some(({ id }) => id === view.pick) && !shown) view.pick = features[0]?.id ?? 'files';
       view.refresh = shown;
       drawList();
-      if (!list.files.length) { empty(); popup.close(); return; }
-      if (view.pick in pages) showPage(); else ask({ type: 'feature', id: view.pick });
+      if (!list.files.length && !isPlace(view.pick)) { empty(); popup.close(); return; }
+      request(view.pick);
       // An open popup shows the newest code. A file's number may have changed, so that one is closed.
       if (again?.kind === 'card' && !(view.pick in pages)) view.reopen = again.id; else if (popup.open) popup.close();
     },
-    flow: ({ flow }) => {
+    go: ({ id }) => pick(id),
+    gone: ({ id }) => { if (id === view.pick) { note('That folder, file or method is not in the project any more.'); view.pick = null; pick(view.list.files.length ? 'files' : 'other', true); } },
+    flow: ({ asked, flow }) => {
+      if (asked !== view.pick) return; // an answer to an earlier click
+      view.pick = flow.id;
       const same = view.refresh && view.flow?.id === flow.id;
       Object.assign(view, { flow, refresh: false });
       drawFlow(!same);

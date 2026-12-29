@@ -22,11 +22,12 @@ function page(webview, folder) {
 <script nonce="${nonce}" src="${file('app.js')}"></script></body></html>`;
 }
 
-async function show(context) {
-  const active = vscode.window.activeTextEditor?.document.uri;
+/** @param target { uri, line }: what to draw first. Without it, the changes. */
+async function show(context, target) {
+  const active = target?.uri ?? vscode.window.activeTextEditor?.document.uri;
   const folder = (active && vscode.workspace.getWorkspaceFolder(active)) ?? vscode.workspace.workspaceFolders?.[0];
   if (!folder || folder.uri.scheme !== 'file') return vscode.window.showInformationMessage('Open a project folder first, then show its changes.');
-  if (current?.root === folder.uri.fsPath) return current.panel.reveal();
+  if (current?.root === folder.uri.fsPath) { current.panel.reveal(); return go(current, target); }
   current?.panel.dispose();
 
   const views = vscode.Uri.joinPath(context.extensionUri, 'view'), root = folder.uri.fsPath;
@@ -52,6 +53,7 @@ async function show(context) {
     if (message.type === 'ready') return session.refresh(0);
     if (message.type === 'refresh') return session.refresh(0);
     if (message.type === 'from') { session.from = message.id === 'last' ? 'HEAD^' : 'HEAD'; return session.refresh(0); }
+    if (message.type === 'choose') return choose(mine);
     if (message.type === 'settings') return vscode.commands.executeCommand('workbench.action.openSettings', 'codeFlow.phpPath');
     if (message.type === 'open' || message.type === 'compare') {
       const place = session.place(message);
@@ -77,11 +79,31 @@ async function show(context) {
 
   panel.onDidDispose(() => { session.stop(); for (const one of watched) one.dispose(); if (current === mine) current = null; });
   panel.webview.html = page(panel.webview, views);
+  return go(mine, target);
+}
+
+/** Draws a place in the project, once the project was read. */
+async function go({ root, session, panel }, target) {
+  if (!target) return;
+  await session.ready;
+  const place = path.relative(root, target.uri.fsPath).split(path.sep).join('/'), id = session.explorer.find(place, target.line);
+  if (id) return panel.webview.postMessage({ type: 'go', id });
+  vscode.window.showInformationMessage(`Code Flow has nothing to draw for ${place || 'the project folder'}. It knows the PHP files in the folders of composer.json, and the routes.`);
+}
+
+async function choose({ session, panel }) {
+  await session.ready;
+  const { folders, files } = session.explorer.places(), item = (kind, icon) => (place) => ({ label: `$(${icon}) ${place.split('/').at(-1)}`, description: place, id: `${kind} ${place}` });
+  const picked = await vscode.window.showQuickPick([...folders.map(item('folder', 'folder')), ...files.map(item('file', 'file-code'))], { placeHolder: 'A folder or file to draw', matchOnDescription: true });
+  if (picked) panel.webview.postMessage({ type: 'go', id: picked.id });
 }
 
 function activate(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand('codeFlow.show', () => show(context)),
+    vscode.commands.registerCommand('codeFlow.showPlace', (uri) => { const target = uri ?? vscode.window.activeTextEditor?.document.uri; return show(context, target && { uri: target }); }),
+    vscode.commands.registerCommand('codeFlow.showMethod', () => { const editor = vscode.window.activeTextEditor; return show(context, editor && { uri: editor.document.uri, line: editor.selection.active.line + 1 }); }),
+    vscode.commands.registerCommand('codeFlow.choose', async () => { await show(context); if (current) await choose(current); }),
     // The left side of a diff: the file as it was, straight from what was read.
     vscode.workspace.registerTextDocumentContentProvider(OLD, {
       provideTextDocumentContent: (uri) => current?.session.model?.files.find((file) => `/${file.oldPath}` === uri.path)?.oldText ?? '',

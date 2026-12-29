@@ -4,7 +4,7 @@ const { Linker } = require('./linker');
 const { diffRows, count, toLines } = require('./diff');
 const { shortName } = require('./features');
 
-const MAX_UNCHANGED = 8;
+const MAX_UNCHANGED = 8, MAX_CALLERS = 6;
 const NAMES = { observer: 'observer', validation: 'rule', response: 'resource', service: 'class', model: 'model', job: 'job', controller: 'controller', helper: 'helper' };
 const plural = (name) => (name === 'class' ? 'classes' : `${name}s`);
 
@@ -44,7 +44,7 @@ class FlowBuilder {
     const rows = change ? diffRows(change.oldText, change.newText, method.line) : toLines(linker.files.get(file).text).slice(method.line - 1, method.end).map((text, index) => ({ sign: ' ', line: method.line + index, text }));
     const indent = Math.min(...rows.filter((row) => row.text.trim()).map((row) => row.text.match(/^\s*/)[0].length));
     return {
-      type: this.type(owner), name: owner.kind === 'functions' ? file.split('/').at(-1) : shortName(owner.name), method: `${method.name}()`, file, line: method.line,
+      flow: removed ? null : `method ${key}`, type: this.type(owner), name: owner.kind === 'functions' ? file.split('/').at(-1) : shortName(owner.name), method: `${method.name}()`, file, line: method.line,
       code: rows.map((row) => row.sign + row.text.slice(indent)).join('\n'),
       ...(change && { state: change.state, ...count(rows) }), gone: removed, fileId: this.files.findIndex((one) => one.path === file || one.oldPath === file), unknown: linker.steps(key).unknown, ...more,
     };
@@ -66,8 +66,8 @@ class FlowBuilder {
 
   build(feature) {
     const { linker } = this, { route } = feature, cards = {}, links = new Map(), owners = new Map();
-    const columns = [['route'], [], [], []], middle = [];
-    cards.route = { type: 'route', name: `${route.file.split('/').at(-1)}:${route.line}`, method: `${route.verb} ${shortUri(route.uri)}`, file: route.file, line: route.line, code: ` ${this.line(route.file, route.line)}`, fileId: this.files.findIndex((file) => file.path === route.file), unknown: 0, missing: feature.missing && `${shortName(route.controller)}.${route.method ?? ''}()` };
+    const columns = [route ? ['route'] : [], [], [], []], middle = [];
+    if (route) cards.route = { type: 'route', name: `${route.file.split('/').at(-1)}:${route.line}`, method: `${route.verb} ${shortUri(route.uri)}`, file: route.file, line: route.line, code: ` ${this.line(route.file, route.line)}`, fileId: this.files.findIndex((file) => file.path === route.file), unknown: 0, missing: feature.missing && `${shortName(route.controller)}.${route.method ?? ''}()` };
 
     const link = (from, to, kind, at) => {
       const id = `${from} ${to}`, found = links.get(id) ?? { from, to, kind, at: [] };
@@ -83,7 +83,7 @@ class FlowBuilder {
     const classOf = (key) => key.slice(0, key.lastIndexOf('::'));
 
     if (feature.key) {
-      const requests = linker.requests(feature.key).filter((request) => request.methods.length).map(({ name, methods }) => {
+      const requests = !route ? [] : linker.requests(feature.key).filter((request) => request.methods.length).map(({ name, methods }) => {
         const main = methods.find((key) => this.changed.has(key)) ?? methods[0];
         const id = place(classOf(main), 0, () => this.card(main), [main, ...methods.filter((key) => key !== main && this.changed.has(key))]);
         link('route', id, 'handles', [route.file, route.line, this.line(route.file, route.line)]);
@@ -92,7 +92,8 @@ class FlowBuilder {
       const start = linker.method(feature.key), controller = place(classOf(feature.key), 1, () => this.card(feature.key), [feature.key]);
       const signature = [start.file, start.method.line, this.line(start.file, start.method.line)];
       for (const { id } of requests) link(id, controller, 'handles', signature);
-      if (!requests.length) link('route', controller, 'handles', [route.file, route.line, this.line(route.file, route.line)]);
+      if (!route) this.callers(feature.key, controller, { cards, columns, link });
+      else if (!requests.length) link('route', controller, 'handles', [route.file, route.line, this.line(route.file, route.line)]);
 
       const steps = this.stepsOf(feature.key), services = [];
       for (const step of steps) {
@@ -118,15 +119,40 @@ class FlowBuilder {
     }
 
     const used = columns.map((ids, column) => ({ ids, column })).filter(({ ids }) => ids.length);
-    for (const { ids, column } of used) middle.push(column === 0 ? ids.at(ids.length > 1 ? 1 : 0) : ids[Math.floor((ids.length - 1) / 2)]);
+    for (const { ids, column } of used) middle.push(column === 0 && route ? ids.at(ids.length > 1 ? 1 : 0) : ids[Math.floor((ids.length - 1) / 2)]);
     for (const card of Object.values(cards)) delete card.keys;
-    return { id: feature.id, title: feature.title, route: `${route.verb} ${route.uri}`, cards, columns: used.map(({ ids }) => ids), middle, links: [...links.values()] };
+    return { id: feature.id, title: feature.title, route: route ? `${route.verb} ${route.uri}` : feature.subtitle, cards, columns: used.map(({ ids }) => ids), middle, links: [...links.values()] };
+  }
+
+  /** The methods that lead to a method, on the left of it. */
+  callers(key, card, { cards, columns, link }) {
+    const own = key.slice(0, key.lastIndexOf('::')), classes = new Map();
+    for (const { from, step } of this.linker.users().get(key) ?? []) {
+      const name = from.slice(0, from.lastIndexOf('::'));
+      if (from === key) continue;
+      classes.set(name, [...(classes.get(name) ?? []), { from, step }]);
+    }
+    const all = [...classes], shown = all.slice(0, MAX_CALLERS), rest = all.slice(MAX_CALLERS).flatMap(([, uses]) => [...new Set(uses.map(({ from }) => from))]);
+    for (const [name, uses] of shown) {
+      const id = name === own ? `caller ${name}` : `user ${name}`, methods = [...new Set(uses.map(({ from }) => from))];
+      cards[id] = this.card(methods[0]);
+      columns[0].push(id);
+      if (methods.length > 1) this.group(cards, id, 'users', methods.slice(1), `+${methods.length - 1} ${methods.length === 2 ? 'method' : 'methods'}`, 'Hide methods');
+      for (const { from, step } of uses) link(id, card, step.kind === 'saves' ? 'saves, which runs' : step.kind, this.at({ from, line: step.line }));
+    }
+    if (rest.length) this.group(cards, card, 'users', rest.slice(0, 30), `+${rest.length} more that use it`, 'Hide more that use it');
+  }
+
+  /** Puts methods in a list under a card. */
+  group(cards, id, name, keys, closed, opened) {
+    for (const key of keys) cards[key] ??= this.card(key);
+    (cards[id].groups ??= []).push({ name, ids: keys, closed, opened });
   }
 
   /** A saved model has no method in the app: its card shows the lines that save it. */
   saved(step) {
     const owner = this.linker.class(step.model), [file, line, code] = this.at(step);
-    return { type: 'model', label: 'Model, saved', name: shortName(step.model), method: `${step.name}()`, file, line, code: ` ${code}`, note: 'Laravel saves the model here:', fileId: this.files.findIndex((one) => one.path === file), modelFile: owner?.file, unknown: 0 };
+    return { saved: true, type: 'model', label: 'Model, saved', name: shortName(step.model), method: `${step.name}()`, file, line, code: ` ${code}`, note: 'Laravel saves the model here:', fileId: this.files.findIndex((one) => one.path === file), modelFile: owner?.file, unknown: 0 };
   }
 
   /** Everything that has no card of its own goes under the card that uses it. */
@@ -137,7 +163,7 @@ class FlowBuilder {
     for (const id of main) {
       const { keys } = cards[id];
       if (!keys) continue;
-      if (cards[id].type === 'model') { for (const key of keys) rows.get(id).push(key); continue; }
+      if (cards[id].saved) { for (const key of keys) rows.get(id).push(key); continue; }
       for (const key of keys.slice(1)) rows.get(id).push(key);
       for (const key of keys) for (const step of this.stepsOf(key)) {
         if (step.kind === 'saves') { if (id !== controller) for (const to of step.observers) add(id, to); continue; }

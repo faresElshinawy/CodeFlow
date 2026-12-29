@@ -397,7 +397,7 @@ final class FileReader
         $traverser = new NodeTraverser($this->names);
         $statements = $traverser->traverse($this->parser->parse($code) ?? []);
 
-        $facts = ['classes' => [], 'functions' => [], 'bindings' => [], 'observers' => [], 'listeners' => [], 'routes' => [], 'includes' => []];
+        $facts = ['classes' => [], 'functions' => [], 'bindings' => [], 'observers' => [], 'listeners' => [], 'routes' => [], 'includes' => [], 'mentions' => []];
 
         foreach ($this->finder->findInstanceOf($statements, Stmt\ClassLike::class) as $class) {
             if (isset($class->namespacedName)) {
@@ -411,6 +411,10 @@ final class FileReader
 
         $this->wiring($statements, $facts);
 
+        foreach ($this->finder->findInstanceOf($statements, Node\Name\FullyQualified::class) as $name) {
+            $facts['mentions'][$name->toString()] ??= $name->getStartLine();
+        }
+
         $routes = new RouteReader();
         $routes->read($statements);
         foreach ($this->finder->findInstanceOf($statements, Stmt\ClassLike::class) as $class) { // a provider that loads route files
@@ -422,6 +426,7 @@ final class FileReader
         }
         $facts['routes'] = $routes->routes;
         $facts['includes'] = $routes->includes;
+        $facts['mentions'] = (object) $facts['mentions'];
 
         return $facts;
     }

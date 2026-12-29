@@ -1,10 +1,10 @@
 # Code Flow
 
-A VS Code extension for Laravel projects that draws your Git changes as a diagram: which files changed, how they work together, and what happens step by step when a request comes in.
+A VS Code extension that draws a Laravel project as a diagram. It shows your Git changes, or any folder, file or method: how the files work together, and what happens step by step when a request comes in.
 
 ![A feature drawn as workflow cards](docs/extension.png)
 
-> **Status: first working version.** It draws your changes as cards and opens files and diffs. The other drawing styles, ticks and notes exist only on the [design page](#try-the-design-page) so far. The [roadmap](#roadmap) lists what comes next.
+> **Status: first working version.** It draws your changes, folders, files and methods as cards, and opens files and diffs. The other drawing styles, ticks and notes exist only on the [design page](#try-the-design-page) so far. The [roadmap](#roadmap) lists what comes next.
 
 ## Install
 
@@ -34,6 +34,8 @@ To update, run `git pull` and repeat the steps, with `--force` at the end of the
 
 ## Use
 
+### See your changes
+
 1. Open your Laravel project in VS Code.
 2. Press Ctrl+Shift+P and run **Code Flow: Show changes as a diagram**. The same button is at the top of the Source Control view.
 3. Pick a feature on the left.
@@ -49,6 +51,25 @@ To update, run `git pull` and repeat the steps, with `--force` at the end of the
 | Move and zoom | Drag the background, and scroll. "Fit" shows everything again |
 
 The diagram refreshes when you save a file or when something changes in Git.
+
+### See any folder, file or method
+
+It does not have to be changed.
+
+| To draw this | Do that |
+|---|---|
+| A folder | Right-click it in the Explorer and choose **Show code flow** |
+| A file | Right-click it in the Explorer and choose **Show code flow** |
+| A method | Right-click inside it in the editor and choose **Show flow of this method** |
+| Something you want to search for | Click **Draw a folder or file…** at the top of the diagram |
+
+![A folder with its subfolders as blocks](docs/folder.png)
+
+- **A folder** shows its files and the arrows between them. A large folder shows its subfolders as blocks. Click a block to go in, and "Folder above" to go out.
+- **A file** stands in the middle, with the files that use it on the left and the files it uses on the right.
+- **A method** shows who calls it on the left and what it does on the right. A controller method shows its whole route.
+- A number on an arrow counts the places in the code behind it. Click the arrow to see them.
+- Point at a card to light up only its arrows. "Back" returns to the diagram before.
 
 ### What the list on the left means
 
@@ -135,7 +156,7 @@ The page draws one feature of an invented online shop. Nothing you do on it chan
 
 - [x] **1. Design page**
 - [x] **2. First working version.** Reads your uncommitted changes and draws them as cards, with popup, open file and open diff
-- [ ] **3. Explore the code.** Right-click a folder, file or method to see its flow, changed or not
+- [x] **3. Explore the code.** Right-click a folder, file or method to see its flow, changed or not
 - [ ] **4. Other styles.** Flowchart, sequence and map inside VS Code
 - [ ] **5. Review.** Ticks, notes, stage and discard
 - [ ] **6. Commit and branch.** Draw one commit, or a whole branch against another
