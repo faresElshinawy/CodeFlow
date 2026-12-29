@@ -1,10 +1,10 @@
 // The design page. Every style in `styles` draws the same flow and only reports clicks,
 // so the popup, the ticks and the notes exist once. All text goes in as text, never as HTML.
 {
-  const { $, el, svg, TYPES, tone, icon, check, rows, change, dot, numbers, place, wire, lightUp, drawCards, drawChart, drawSequence, viewport } = window.codeFlowDraw;
+  const { $, el, svg, TYPES, tone, icon, check, rows, change, dot, numbers, place, wire, lightUp, drawCards, drawChart, drawSequence, viewport } = window.clarimapDraw;
 
   // ---------- what is known about a card ----------
-  const examples = window.codeFlowExamples;
+  const examples = window.clarimapExamples;
   const wanted = Number(new URLSearchParams(location.search).get('example') ?? examples.length - 1);
   let flow, view;
   const start = (index) => {

@@ -1,6 +1,6 @@
 // Drawing code that the extension and the design page share. It knows nothing about VS Code.
 // All text goes in as text, never as HTML.
-window.codeFlowDraw = (() => {
+window.clarimapDraw = (() => {
   const $ = (selector, root = document) => root.querySelector(selector);
   const SVG = 'http://www.w3.org/2000/svg';
 

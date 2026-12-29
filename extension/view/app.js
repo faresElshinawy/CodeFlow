@@ -1,7 +1,7 @@
 // The screen of the extension. It asks for everything by id. The extension looks an id up in what it has read, so an
 // id can never lead to another file.
 {
-  const { $, el, icon, check, rows, stateDot, numbers, change, changesOf, painter, drawCards, drawChart, drawSequence, viewport } = window.codeFlowDraw;
+  const { $, el, icon, check, rows, stateDot, numbers, change, changesOf, painter, drawCards, drawChart, drawSequence, viewport } = window.clarimapDraw;
   const vscode = acquireVsCodeApi();
   const view = { review: { methods: new Set(), open: [], features: new Set(), notes: [] }, writing: null, version: 0, list: null, pick: null, flow: null, open: new Set(), popup: null, ...vscode.getState() };
   view.open = new Set(); view.past = [];
@@ -17,7 +17,7 @@
   const showCompare = (compare) => { $('#from').replaceChildren(...compareOptions(compare)); $('#from').value = ['now', 'last'].includes(compare.kind) ? compare.kind : 'shown'; $('#from').title = [compare.label, compare.detail].filter(Boolean).join('\n'); };
 
   $('#app').replaceWith(
-    el('header', {}, el('button', { id: 'back', disabled: true, title: 'Back to what you saw before', onclick: () => { const id = view.past.pop(); if (id) pick(id, { back: true, stay: true }); } }, '← Back'), el('h1', {}, 'Code Flow'), el('button', { id: 'sideBar', onclick: () => ask({ type: 'sideBar' }) }, 'Show side bar'),
+    el('header', {}, el('button', { id: 'back', disabled: true, title: 'Back to what you saw before', onclick: () => { const id = view.past.pop(); if (id) pick(id, { back: true, stay: true }); } }, '← Back'), el('h1', {}, 'Clarimap'), el('button', { id: 'sideBar', onclick: () => ask({ type: 'sideBar' }) }, 'Show side bar'),
       el('label', {}, el('span', { class: 'hidden' }, 'What to compare'), el('select', { id: 'from', onchange: (event) => ask({ type: 'from', id: event.target.value }) },
         ...compareOptions({ kind: 'now' }))),
       el('button', { id: 'explore', onclick: () => ask({ type: 'choose' }) }, 'Draw a folder or file…'), el('span', { class: 'grow' }), el('button', { id: 'copyNotes', hidden: true, onclick: () => ask({ type: 'copyNotes' }) }),
@@ -39,10 +39,10 @@
           el('button', { id: 'allChanges', onclick: () => { view.allChanges = !view.allChanges; changesBar(); } }), el('span', { id: 'where' }), el('span', { id: 'reviewedHere' })),
         el('div', { id: 'jumps', hidden: true })),
         el('div', { id: 'stage', tabindex: 0, role: 'group', 'aria-label': 'Diagram. Tab goes through its cards and arrows. The arrow keys move it, plus and minus zoom, 0 shows everything.' }, el('div', { id: 'world' })), el('div', { id: 'page', hidden: true }),
-        el('footer', {}, el('span', { class: 'key new' }, 'New'), el('span', { class: 'key changed' }, 'Changed'), el('span', { class: 'key deleted' }, 'Deleted'), el('span', {}, 'No dot: not changed'), el('span', { class: 'grow' }), el('button', { id: 'memory', class: 'quiet', popovertarget: 'memoryInfo', title: 'What Code Flow keeps in memory' }, 'Memory'), el('button', { id: 'keys', popovertarget: 'keyList' }, 'Keys'),
+        el('footer', {}, el('span', { class: 'key new' }, 'New'), el('span', { class: 'key changed' }, 'Changed'), el('span', { class: 'key deleted' }, 'Deleted'), el('span', {}, 'No dot: not changed'), el('span', { class: 'grow' }), el('button', { id: 'memory', class: 'quiet', popovertarget: 'memoryInfo', title: 'What Clarimap keeps in memory' }, 'Memory'), el('button', { id: 'keys', popovertarget: 'keyList' }, 'Keys'),
           el('span', { class: 'zoom' }, el('button', { id: 'out', 'aria-label': 'Zoom out' }, '−'), el('button', { id: 'fit' }, 'Fit'), el('button', { id: 'in', 'aria-label': 'Zoom in' }, '+'))))),
     el('div', { id: 'keyList', popover: 'auto', role: 'group', 'aria-label': 'Keys' }, el('dl', {}, ...[['N, P', 'Next and previous change'], ['Enter', 'Show its code'], ['Tab', 'Next card, arrow or name'], ['Arrow keys', 'Move the drawing'], ['+, −', 'Zoom'], ['0', 'Show everything'], ['Alt and ←', 'Back'], ['Escape', 'Close the window']].flatMap(([key, does]) => [el('dt', {}, key), el('dd', {}, does)]))),
-    el('div', { id: 'memoryInfo', popover: 'auto', role: 'group', 'aria-label': 'Memory' }, el('dl', { id: 'memoryRows' }), el('p', {}, 'VS Code runs all extensions in one process, so the part of Code Flow is an estimate.'),
+    el('div', { id: 'memoryInfo', popover: 'auto', role: 'group', 'aria-label': 'Memory' }, el('dl', { id: 'memoryRows' }), el('p', {}, 'VS Code runs all extensions in one process, so the part of Clarimap is an estimate.'),
       el('button', { id: 'freeMemory', onclick: () => ask({ type: 'free' }) }, 'Free the memory'), el('p', {}, 'The drawing stays. Your next click reads the project again.')),
     el('dialog', { id: 'popup', 'aria-labelledby': 'popupTitle' }), el('div', { id: 'say', class: 'hidden', role: 'status' }));
 
@@ -449,7 +449,7 @@
     memory: ({ own, files, helpers, all, free }) => {
       const size = (bytes) => (bytes > 0 && bytes < 1e6 ? 'under 1 MB' : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
       $('#memory').textContent = `Memory: ${size(own)}`;
-      $('#memoryRows').replaceChildren(...[['Code Flow keeps', files ? `${own < 1e6 ? '' : 'about '}${size(own)}, for ${files.toLocaleString('en')} files` : 'almost nothing'], ['PHP helpers now', helpers ? `${helpers}, about 30 MB each` : 'none'], ['All extensions together', size(all)], ['Free on this computer', size(free)]].flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, value)]));
+      $('#memoryRows').replaceChildren(...[['Clarimap keeps', files ? `${own < 1e6 ? '' : 'about '}${size(own)}, for ${files.toLocaleString('en')} files` : 'almost nothing'], ['PHP helpers now', helpers ? `${helpers}, about 30 MB each` : 'none'], ['All extensions together', size(all)], ['Free on this computer', size(free)]].flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, value)]));
       $('#freeMemory').disabled = !files;
     },
     busy: ({ on, slow }) => { document.body.classList.toggle('busy', on); $('#stage').setAttribute('aria-busy', on); $('#refresh').textContent = on ? 'Reading…' : 'Refresh'; if (slow) note('Little memory is free, so fewer helpers read the project. It takes longer.'); else if (!on && view.slow) note(); view.slow = Boolean(slow) || (on && view.slow); },

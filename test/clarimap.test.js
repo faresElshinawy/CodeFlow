@@ -8,7 +8,7 @@ const { before, after } = require('./shop'), { modules, plain } = require('./oth
 const git = (root, ...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'core.autocrlf=false', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
 const write = (root, files) => { for (const [name, text] of Object.entries(files)) { const file = path.join(root, name); if (text === null) fs.rmSync(file); else { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); } } };
 const shop = () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'code-flow-test-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clarimap-test-'));
   test.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   git(root, 'init', '-q'); git(root, 'config', 'core.autocrlf', 'false'); write(root, before); git(root, 'add', '-A'); git(root, 'commit', '-qm', 'before');
   return root;
@@ -130,7 +130,7 @@ test('the last commit can be compared too, and Windows line endings are no chang
 });
 
 test('a project without any commit shows every file as new', async () => {
-  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'code-flow-test-'));
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'clarimap-test-'));
   test.after(() => fs.rmSync(other, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   git(other, 'init', '-q'); write(other, before);
   assert.ok((await read(other)).changes.every((change) => change.state === 'new'));
@@ -511,7 +511,7 @@ test('a note on a commit stays with that commit', async () => {
 
 // ---------- projects that are not laid out like Laravel ----------
 const project = async (files, exclude = []) => {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'code-flow-test-'));
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'clarimap-test-'));
   test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   write(folder, files);
   const repository = new Repository(folder), index = new Index();
@@ -564,7 +564,7 @@ test('the whole project can be drawn as a folder', async () => {
 });
 
 test('a changed page is a feature, and its functions are apart from it', async () => {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'code-flow-test-'));
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'clarimap-test-'));
   test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   git(folder, 'init', '-q'); git(folder, 'config', 'core.autocrlf', 'false'); write(folder, plain); git(folder, 'add', '-A'); git(folder, 'commit', '-qm', 'x');
   write(folder, { 'index.php': plain['index.php'].replace('load_orders(10)', 'load_orders(20)') });
@@ -745,7 +745,7 @@ const own = (() => {
   files['composer.json'] = '{}';
   return files;
 })();
-const ownProject = () => { const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'code-flow-own-')); test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); git(folder, 'init', '-q'); write(folder, own); git(folder, 'add', '-A'); git(folder, 'commit', '-qm', 'x'); return folder; };
+const ownProject = () => { const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'clarimap-own-')); test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); git(folder, 'init', '-q'); write(folder, own); git(folder, 'add', '-A'); git(folder, 'commit', '-qm', 'x'); return folder; };
 const ownSession = async (folder = ownProject()) => { const { sent, session: one } = session(folder); await one.refresh(0); const steps = (key) => one.model.linker.steps(key).map(({ kind, to, made }) => `${kind} ${to ?? made}`); return { one, sent, steps, draw: (id) => { one.answer({ type: 'explore', id }); return sent.at(-1).flow; } }; };
 const RUN = 'app\\orders\\checkout::run';
 
@@ -862,7 +862,7 @@ test('what a drawing leaves out can be shown completely', async () => {
 });
 
 const { laravel } = require('./laravel');
-const laravelShop = () => { const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'code-flow-laravel-')); test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); git(folder, 'init', '-q'); write(folder, laravel); git(folder, 'add', '-A'); git(folder, 'commit', '-qm', 'x'); return folder; };
+const laravelShop = () => { const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'clarimap-laravel-')); test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); git(folder, 'init', '-q'); write(folder, laravel); git(folder, 'add', '-A'); git(folder, 'commit', '-qm', 'x'); return folder; };
 const ORDERS = 'app\\http\\controllers\\ordercontroller';
 const middlewareOf = (one, method) => { const { keys, others } = one.model.features.get(`${ORDERS}::${method}`).middleware; return [keys.map((key) => key.split('\\').at(-1)), others]; };
 
