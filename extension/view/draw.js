@@ -23,6 +23,8 @@ window.codeFlowDraw = (() => {
     service: ['Service', '--service', 'M25 18l7 3.5-7 3.5-7-3.5zM18 26l7 3.5 7-3.5'],
     own: ['Class', '--own', 'M19 19h12v12h-12zM19 23.500h12'],
     contract: ['Interface', '--contract', 'M20 25a5 5 0 1 0 10 0a5 5 0 1 0-10 0'],
+    gate: ['Middleware', '--gate', 'M25 18l6 2.500v4.500c0 3.800-2.600 6.200-6 7.500-3.400-1.300-6-3.700-6-7.500v-4.500z'],
+    command: ['Command', '--plain', 'M19 21l4 4-4 4M25 30h6'],
     model: ['Model', '--model', 'M19 20.5c0-1.4 2.7-2.5 6-2.5s6 1.1 6 2.5-2.7 2.5-6 2.5-6-1.1-6-2.5v8c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-8'],
     observer: ['Observer', '--observer', 'M17 25c4.5-7 11.500-7 16 0-4.500 7-11.500 7-16 0zM23 25a2 2 0 1 0 4 0a2 2 0 1 0-4 0'],
     job: ['Job', '--job', 'M18 25a7 7 0 1 0 14 0a7 7 0 1 0-14 0M25 21v4.500l3 1.500'],
@@ -229,7 +231,7 @@ window.codeFlowDraw = (() => {
     for (const id of who) {
       const card = flow.cards[id];
       box.append(el('div', { class: 'life', style: `left: ${centre(id)}px; top: 66px; height: ${height - 66}px` }),
-        el('button', { class: 'actor', style: `${tone(card.type)}; left: ${centre(id) - wide / 2}px; width: ${wide}px`, 'data-vscode-context': on.context?.(card, id), onclick: () => on.card(id) }, el('span', { class: 'kind' }, /^(own|contract)$/.test(card.type) || card.label === 'Enum' ? card.label.split(' · ')[0] : TYPES[card.type][0]), el('span', { class: 'name', title: card.name }, card.name)));
+        el('button', { class: 'actor', style: `${tone(card.type)}; left: ${centre(id) - wide / 2}px; width: ${wide}px`, 'data-vscode-context': on.context?.(card, id), onclick: () => on.card(id) }, el('span', { class: 'kind' }, /^(own|contract|gate)$/.test(card.type) || /^(Enum|Mail|Notification)/.test(card.label) ? card.label.split(/ · |, /)[0] : TYPES[card.type][0]), el('span', { class: 'name', title: card.name }, card.name)));
     }
     calls.forEach(([from, to, text, kind = '', open], index) => {
       const a = centre(from), b = centre(to), target = open ?? (kind === 'back' ? from : to), found = kind !== 'back' && change(flow.cards[target]);

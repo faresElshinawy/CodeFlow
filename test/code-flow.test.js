@@ -860,3 +860,44 @@ test('what a drawing leaves out can be shown completely', async () => {
   assert.ok(busy.columns.every((list) => list.length <= 12));
   assert.equal(names.filter((name) => busy.columns.flat().includes(`app\\many\\${name.toLowerCase()}`) || rows.includes(`app\\many\\${name.toLowerCase()}::go`)).length, 45);
 });
+
+const { laravel } = require('./laravel');
+const laravelShop = () => { const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'code-flow-laravel-')); test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); git(folder, 'init', '-q'); write(folder, laravel); git(folder, 'add', '-A'); git(folder, 'commit', '-qm', 'x'); return folder; };
+const ORDERS = 'app\\http\\controllers\\ordercontroller';
+const middlewareOf = (one, method) => { const { keys, others } = one.model.features.get(`${ORDERS}::${method}`).middleware; return [keys.map((key) => key.split('\\').at(-1)), others]; };
+
+test('middleware: groups, short names, classes, settings, and what a route or controller adds or takes away', async () => {
+  const { one } = await ownSession(laravelShop());
+  assert.deepEqual(middlewareOf(one, 'store'), [['setlanguage::handle', 'countrequests::handle', 'checkshop::handle', 'checkstock::handle', 'ledger::handle'], ['auth:sanctum', 'throttle:5']]);
+  assert.deepEqual(middlewareOf(one, 'index'), [['setlanguage::handle', 'countrequests::handle'], ['auth:sanctum']]);
+  assert.deepEqual(middlewareOf(one, 'destroy')[0].at(-1), 'orderpolicy::delete');
+});
+
+test('policies, mails, notifications and started commands are followed', async () => {
+  const { one, steps, draw } = await ownSession(laravelShop()), done = steps(`${ORDERS}::store`);
+  for (const wanted of ['asks app\\policies\\orderpolicy::markpaid', 'asks app\\support\\reports::see', 'sends app\\notifications\\orderplaced::tomail', 'sends app\\mail\\receipt::content', 'calls app\\console\\commands\\cleanorders::handle']) assert.ok(done.includes(wanted), `${wanted}\n${done.join('\n')}`);
+  const { cards, links, chart, sequence } = draw(`method ${ORDERS}::store`), label = (name) => Object.values(cards).find((card) => card.name === name)?.label;
+  assert.deepEqual(['OrderPolicy', 'OrderPlaced', 'Receipt', '5 checks'].map(label), ['Policy', 'Notification, queued', 'Mail', 'Middleware']);
+  assert.equal(one.builder.type(one.model.linker.class('App\\Services\\PricePolicy')), 'service');
+  const kinds = links.map(({ from, to, kind }) => `${from.split('\\').at(-1)} ${kind} ${to.split('\\').at(-1)}`);
+  for (const wanted of ['route passes middleware', 'middleware handles ordercontroller', 'ordercontroller asks orderpolicy', 'ordercontroller queues orderplaced', 'ordercontroller sends receipt']) assert.ok(kinds.includes(wanted), `${wanted}\n${kinds.join('\n')}`);
+  assert.match(cards.middleware.note, /in this order.*auth:sanctum, throttle:5/);
+  assert.deepEqual([chart[1].word, chart[1].rows.length], ['first', 5]);
+  for (const step of chart) for (const id of [step.card, ...(step.rows ?? []).map((row) => row.card)]) assert.ok(!id || cards[id], id);
+  for (const id of [...sequence.who, ...sequence.calls.map((call) => call[4])]) assert.ok(cards[id], id);
+});
+
+test('commands and scheduled jobs are features, with the time they start', async () => {
+  const { one } = await ownSession(laravelShop()), found = [...one.model.features.values()].filter((feature) => feature.byItself).map(({ title, group, subtitle }) => `${group} | ${title} | ${subtitle}`).sort();
+  assert.deepEqual(found, ['Commands | orders:clean | php artisan orders:clean, daily at 10:00', 'Commands | reports:send | php artisan reports:send, every five minutes', 'Scheduled | Close day | app/Jobs/CloseDay.php, weekly on 1, 8:00']);
+});
+
+test('a change in middleware or a command is found where it belongs', async () => {
+  const folder = laravelShop(), change = (name) => ({ [name]: laravel[name].replace(/handle\((.*?)\) \{/, 'handle($1) { $changed = 1;') });
+  write(folder, { ...change('app/Http/Middleware/CheckStock.php'), ...change('app/Console/Commands/SendReport.php') });
+  const { one, draw } = await ownSession(folder);
+  assert.deepEqual(one.model.listed.map((feature) => feature.title).sort(), ['Create order', 'reports:send']);
+  assert.deepEqual(one.model.other, []);
+  const { cards } = draw(`method ${ORDERS}::store`);
+  assert.equal(cards.middleware.folds[0], 'app\\http\\middleware\\checkstock::handle');
+});

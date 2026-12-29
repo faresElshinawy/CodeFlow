@@ -277,6 +277,11 @@ final class StepCollector extends NodeVisitorAbstract
             if (in_array($name, ['dispatch', 'dispatchSync', 'dispatchNow', 'dispatchAfterResponse', 'chain', 'batch'], true) && in_array($class, ['Illuminate\Support\Facades\Bus', 'Illuminate\Support\Facades\Event'], true)) {
                 $this->send($node);
             }
+            if (str_ends_with($class, 'Gate') && in_array($name, ['authorize', 'allows', 'denies', 'check', 'any', 'none', 'inspect'], true)) {
+                $this->question($node);
+            } elseif (str_ends_with($class, 'Artisan') && in_array($name, ['call', 'queue'], true)) {
+                $this->command($node);
+            }
             $this->add($node->name, ['static', $class, $name, $node->name->getStartLine(), $this->quiet > 0, $this->afterCommit > 0]);
         } elseif ($node instanceof Expr\StaticCall && $node->class instanceof Expr && ($name = Values::name($node->name))) {
             $this->add($node->name, ['call', Values::of(Values::describe($node->class, $this->variables)), $name, $node->name->getStartLine(), $this->quiet > 0]); // $class::create()
@@ -285,6 +290,10 @@ final class StepCollector extends NodeVisitorAbstract
                 $this->add($node->name, ['run', $what, $name, $node->name->getStartLine()]); // a pipeline or a seeder starts these classes
             } elseif ($name === 'make' && Values::isContainer($node->var)) {
                 $this->get($node);
+            } elseif (in_array($name, ['authorize', 'can', 'cannot', 'cant', 'canAny'], true)) {
+                $this->question($node);
+            } elseif (in_array($name, ['call', 'callSilent', 'callSilently'], true)) {
+                $this->command($node);
             }
             if (in_array($name, ['dispatch', 'dispatchSync', 'dispatchNow'], true)) {
                 $this->send($node);
@@ -295,6 +304,25 @@ final class StepCollector extends NodeVisitorAbstract
         $this->count($node, -1);
 
         return null;
+    }
+
+    /** authorize('update', $order): the policy of the order answers. */
+    private function question(Expr\CallLike $call): void
+    {
+        $ability = Values::argument($call, 0);
+        $about = Values::argument($call, 1);
+        $about = $about instanceof Expr\Array_ ? $about->items[0]?->value ?? null : $about;
+        if ($ability instanceof Node\Scalar\String_) {
+            $this->add($call->name, ['ask', $ability->value, Values::describe($about, $this->variables), $call->name->getStartLine()]);
+        }
+    }
+
+    /** Artisan::call('orders:clean') */
+    private function command(Expr\CallLike $call): void
+    {
+        if ($name = CommandReader::named(Values::argument($call, 0))) {
+            $this->add($call->name, ['command', $name, $call->name->getStartLine()]);
+        }
     }
 
     /** The container hands out an object: app(X::class). */
@@ -444,7 +472,53 @@ function shorten_to(string $text, int $length): string
     return preg_match('/^.{0,' . $length . '}/us', $text, $found) ? $found[0] : substr($text, 0, $length);
 }
 
-/** Reads the routes of a file, with the prefix and controller of the groups around them. */
+/** Reads what commands are called, and when the schedule starts them. */
+final class CommandReader
+{
+    /** The command in 'orders:clean --all', X::class or X::NAME, for the linker. */
+    public static function named(?Node $node): ?array
+    {
+        if ($node instanceof Node\Scalar\String_) {
+            return preg_match('/^[\w.-]+(:[\w.-]+)*(?=\s|$)/', $node->value, $found) ? ['text', $found[0]] : null;
+        }
+
+        return Values::describe($node, []);
+    }
+
+    /** Text that is written out, also in pieces and in constants of the same class. */
+    public static function text(?Node $node, Stmt\ClassLike $class): string
+    {
+        if ($node instanceof Expr\BinaryOp\Concat) {
+            return self::text($node->left, $class) . self::text($node->right, $class);
+        }
+        if ($node instanceof Expr\ClassConstFetch && in_array(Values::name($node->class), ['self', 'static'], true)) {
+            foreach ($class->getConstants() as $constant) {
+                foreach ($constant->consts as $one) {
+                    if ($one->name->toString() === Values::name($node->name)) {
+                        return self::text($one->value, $class);
+                    }
+                }
+            }
+        }
+
+        return $node instanceof Node\Scalar\String_ ? $node->value : '';
+    }
+
+    /** What an entry of the schedule says about when: [['dailyAt', '10:00'], ...] */
+    public static function when(array $chain): array
+    {
+        $when = [];
+        foreach ($chain as $call) {
+            if (preg_match('/^(every|hourly|daily|weekly|monthly|lastDay|quarterly|yearly|twice|cron$|at$|weekdays$|weekends$|(mon|tues|wednes|thurs|fri|satur|sun)days$)/', $name = Values::name($call->name) ?? '')) {
+                $when[] = [$name, implode(', ', array_map(static fn ($one) => $one->value->value ?? '', array_filter($call->args, static fn ($one) => $one instanceof Node\Arg && $one->value instanceof Node\Scalar)))];
+            }
+        }
+
+        return $when;
+    }
+}
+
+/** Reads the routes of a file, with the prefix, the controller and the middleware of the groups around them. */
 final class RouteReader
 {
     private const VERBS = ['get', 'post', 'put', 'patch', 'delete', 'options', 'any', 'match'];
@@ -458,22 +532,22 @@ final class RouteReader
     public array $includes = [];
 
     /** @param array<Node> $statements */
-    public function read(array $statements, string $prefix = '', ?string $controller = null): void
+    public function read(array $statements, string $prefix = '', ?string $controller = null, array $middleware = []): void
     {
         foreach ($statements as $statement) {
             if ($statement instanceof Stmt\Expression) {
-                $this->expression($statement->expr, $prefix, $controller);
+                $this->expression($statement->expr, $prefix, $controller, $middleware);
             } elseif (isset($statement->stmts) && !$statement instanceof Stmt\ClassLike) {
-                $this->read($statement->stmts, $prefix, $controller);
+                $this->read($statement->stmts, $prefix, $controller, $middleware);
             }
         }
     }
 
-    public function expression(Expr $expr, string $prefix, ?string $controller): void
+    public function expression(Expr $expr, string $prefix, ?string $controller, array $middleware = []): void
     {
         $loads = $expr instanceof Expr\MethodCall && Values::name($expr->name) === 'loadRoutesFrom' ? Values::argument($expr, 0) : null;
         if (($expr instanceof Expr\Include_ || $loads) && ($file = Values::path($loads ?? $expr->expr))) {
-            $this->load($file, $prefix, $controller, $expr);
+            $this->load($file, $prefix, $controller, $expr, $middleware);
 
             return;
         }
@@ -488,6 +562,15 @@ final class RouteReader
             return;
         }
 
+        foreach ([$expr, ...$chain] as $call) { // also what is written behind the route
+            $middleware = [...$middleware, ...match (Values::name($call->name)) {
+                'middleware' => self::names($call->args),
+                'withoutMiddleware' => array_map(static fn (string $one) => "-$one", self::names($call->args)),
+                'can' => ['can:' . $this->text(Values::argument($call, 0)) . ',' . (Values::classIn(Values::argument($call, 1)) ?? $this->text(Values::argument($call, 1)))],
+                default => [],
+            }];
+        }
+
         foreach ([$expr, ...$chain] as $call) {
             $name = Values::name($call->name);
             if ($name === 'controller') {
@@ -495,16 +578,16 @@ final class RouteReader
             } elseif ($name === 'prefix') {
                 $prefix = $this->join($prefix, $this->text(Values::argument($call, 0)));
             } elseif ($name === 'group') {
-                $this->group($call, $prefix, $controller);
+                $this->group($call, $prefix, $controller, $middleware);
             } elseif (in_array($name, self::VERBS, true)) {
-                $this->route($call, $name, $prefix, $controller);
+                $this->route($call, $name, $prefix, $controller, $middleware);
             } elseif (in_array($name, ['resource', 'apiResource'], true)) {
-                $this->resource($call, $name, $prefix, $chain);
+                $this->resource($call, $name, $prefix, $chain, $middleware);
             }
         }
     }
 
-    private function group(Expr $call, string $prefix, ?string $controller): void
+    private function group(Expr $call, string $prefix, ?string $controller, array $middleware): void
     {
         $first = Values::argument($call, 0);
         if ($first instanceof Expr\Array_) {
@@ -512,27 +595,28 @@ final class RouteReader
                 $key = $this->text($item?->key);
                 $prefix = $key === 'prefix' ? $this->join($prefix, $this->text($item->value)) : $prefix;
                 $controller = $key === 'controller' ? Values::classIn($item->value) : $controller;
+                $middleware = $key === 'middleware' ? [...$middleware, ...self::names([$item->value])] : $middleware;
             }
         }
 
         $body = Values::argument($call, count($call->args) - 1);
         if ($body instanceof Expr\Closure) {
-            $this->read($body->stmts, $prefix, $controller);
+            $this->read($body->stmts, $prefix, $controller, $middleware);
         } elseif ($file = Values::path($body)) {
-            $this->load($file, $prefix, $controller, $call);
+            $this->load($file, $prefix, $controller, $call, $middleware);
         }
     }
 
     /** A provider is read statement by statement, so a line inside a group is met twice. The one with the prefix counts. */
-    private function load(string $file, string $prefix, ?string $controller, Expr $at): void
+    private function load(string $file, string $prefix, ?string $controller, Expr $at, array $middleware): void
     {
         $id = $at->getStartLine() . ' ' . $file;
-        if (!isset($this->includes[$id]) || strlen($prefix) > strlen($this->includes[$id]['prefix'])) {
-            $this->includes[$id] = ['file' => $file, 'prefix' => $prefix, 'controller' => $controller, 'line' => $at->getStartLine()];
+        if (!isset($this->includes[$id]) || strlen($prefix) + count($middleware) > strlen($this->includes[$id]['prefix']) + count($this->includes[$id]['middleware'])) {
+            $this->includes[$id] = ['file' => $file, 'prefix' => $prefix, 'controller' => $controller, 'line' => $at->getStartLine(), 'middleware' => $middleware];
         }
     }
 
-    private function route(Expr $call, string $verb, string $prefix, ?string $controller): void
+    private function route(Expr $call, string $verb, string $prefix, ?string $controller, array $middleware): void
     {
         $shift = $verb === 'match' ? 1 : 0;
         $action = Values::argument($call, 1 + $shift);
@@ -551,11 +635,11 @@ final class RouteReader
             $controller = null; // a closure
         }
 
-        $this->routes[] = ['verb' => strtoupper($verb), 'uri' => $this->join($prefix, $this->text(Values::argument($call, $shift))), 'controller' => $controller, 'method' => $method ?: null, 'line' => $call->getStartLine()];
+        $this->routes[] = ['verb' => strtoupper($verb), 'uri' => $this->join($prefix, $this->text(Values::argument($call, $shift))), 'controller' => $controller, 'method' => $method ?: null, 'line' => $call->getStartLine(), 'middleware' => $middleware];
     }
 
     /** @param list<Expr> $chain */
-    private function resource(Expr $call, string $kind, string $prefix, array $chain): void
+    private function resource(Expr $call, string $kind, string $prefix, array $chain, array $middleware): void
     {
         $controller = Values::classIn(Values::argument($call, 1));
         $methods = $kind === 'apiResource' ? array_diff_key(self::RESOURCE, ['create' => 1, 'edit' => 1]) : self::RESOURCE;
@@ -570,8 +654,30 @@ final class RouteReader
         }
 
         foreach ($methods as $method => [$verb, $end]) {
-            $this->routes[] = ['verb' => $verb, 'uri' => $this->join($prefix, $this->text(Values::argument($call, 0))) . $end, 'controller' => $controller, 'method' => $method, 'line' => $call->getStartLine()];
+            $this->routes[] = ['verb' => $verb, 'uri' => $this->join($prefix, $this->text(Values::argument($call, 0))) . $end, 'controller' => $controller, 'method' => $method, 'line' => $call->getStartLine(), 'middleware' => $middleware];
         }
+    }
+
+    /**
+     * Names of middleware, however they are written: 'auth:api', X::class, X::class . ':admin' and lists of these.
+     *
+     * @return list<string>
+     */
+    public static function names(array $nodes): array
+    {
+        $names = [];
+        foreach ($nodes as $node) {
+            $node = $node instanceof Node\Arg || $node instanceof Node\ArrayItem ? $node->value : $node;
+            if ($node instanceof Expr\Array_) {
+                array_push($names, ...self::names($node->items));
+            } elseif ($node instanceof Expr\BinaryOp\Concat && ($class = self::names([$node->left]))) {
+                $names[] = $class[0] . ($node->right instanceof Node\Scalar\String_ ? $node->right->value : ':');
+            } elseif ($name = Values::classIn($node) ?? ($node instanceof Node\Scalar\String_ ? $node->value : null)) {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
     }
 
     private function text(?Node $node): string
@@ -597,6 +703,9 @@ final class FileReader
 
     private Outline $outline;
 
+    /** @var array<int, array> what is written behind an entry of the schedule */
+    private array $later = [];
+
     /** @var list<array> of all methods: they are only needed for a flowchart, so they travel and wait as one text */
     private array $outlines = [];
 
@@ -614,7 +723,7 @@ final class FileReader
         $traverser = new NodeTraverser($this->names);
         $statements = $traverser->traverse($this->parser->parse($code) ?? []);
 
-        $facts = ['classes' => [], 'functions' => [], 'bindings' => [], 'observers' => [], 'listeners' => [], 'routes' => [], 'includes' => [], 'mentions' => []];
+        $facts = ['classes' => [], 'functions' => [], 'bindings' => [], 'observers' => [], 'listeners' => [], 'routes' => [], 'includes' => [], 'mentions' => [], 'aliases' => [], 'groups' => [], 'policies' => [], 'abilities' => [], 'schedule' => []];
 
         foreach ($this->finder->findInstanceOf($statements, Stmt\ClassLike::class) as $class) {
             if (isset($class->namespacedName)) {
@@ -626,7 +735,7 @@ final class FileReader
             $facts['functions'][] = $this->method($function);
         }
 
-        $this->wiring($statements, $facts);
+        $this->wiring($statements, $facts, stripos($code, 'schedule') !== false);
 
         foreach ($this->finder->findInstanceOf($statements, Node\Name\FullyQualified::class) as $name) {
             $facts['mentions'][$name->toString()] ??= $name->getStartLine();
@@ -645,6 +754,11 @@ final class FileReader
         $facts['includes'] = array_values($routes->includes);
         $facts['script'] = $this->script($statements, $code);
         $facts['mentions'] = (object) $facts['mentions'];
+        foreach (['aliases', 'groups', 'policies', 'abilities', 'schedule'] as $rare) { // most files have none of these
+            if (!$facts[$rare]) {
+                unset($facts[$rare]);
+            }
+        }
         $facts['outlines'] = $this->outlines ? json_encode($this->outlines, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES, 100000) : null;
 
         return $facts;
@@ -681,6 +795,9 @@ final class FileReader
                 if ($one->default instanceof Expr\Array_ && in_array($one->name->toString(), ['listen', 'bindings', 'singletons'], true)) {
                     $this->providerList($one->name->toString(), $one->default, $facts);
                 }
+                if ($one->default instanceof Expr\Array_ && in_array($one->name->toString(), ['middlewareAliases', 'routeMiddleware', 'middlewareGroups', 'policies'], true)) {
+                    $this->named($one->name->toString(), $one->default, $facts);
+                }
             }
         }
 
@@ -700,8 +817,15 @@ final class FileReader
             }
         }
 
+        $command = null;
         foreach ($class->attrGroups as $group) {
             foreach ($group->attrs as $attribute) {
+                if (str_ends_with($attribute->name->toString(), '\UsePolicy') && ($policy = Values::classIn($attribute->args[0]->value ?? null))) {
+                    $facts['policies'][] = [$name, $policy];
+                }
+                if (str_ends_with($attribute->name->toString(), '\AsCommand')) {
+                    $command = CommandReader::text($attribute->args[0]->value ?? null, $class);
+                }
                 if (str_ends_with($attribute->name->toString(), '\ObservedBy')) {
                     $value = $attribute->args[0]->value ?? null;
                     foreach ($value instanceof Expr\Array_ ? array_map(static fn ($item) => $item->value, $value->items) : [$value] as $observer) {
@@ -711,10 +835,18 @@ final class FileReader
             }
         }
 
+        foreach ($class->getProperties() as $property) {
+            foreach ($property->props as $one) {
+                if (in_array($one->name->toString(), ['signature', 'name'], true) && $class instanceof Stmt\Class_ && $class->extends) {
+                    $command = CommandReader::text($one->default, $class) ?: $command;
+                }
+            }
+        }
+
         $constants = [];
         foreach ($class->getConstants() as $constant) {
             foreach ($constant->consts as $one) {
-                $constants[$one->name->toString()] = Values::describe($one->value, []);
+                $constants[$one->name->toString()] = Values::describe($one->value, []) ?? ($command && $one->value instanceof Node\Scalar\String_ ? CommandReader::named($one->value) : null);
             }
         }
 
@@ -738,8 +870,40 @@ final class FileReader
             'constants' => (object) array_filter($constants),
             'casts' => (object) $this->casts($class),
             'properties' => (object) array_filter($properties),
+            'command' => $command ? strtok(trim($command), " \n\t") : null,
+            'middleware' => $this->ownMiddleware($class),
             'methods' => array_map($this->method(...), $class->getMethods()),
         ];
+    }
+
+    /** $this->middleware('auth')->only('store') in the constructor of a controller: [[names, only, except]] */
+    private function ownMiddleware(Stmt\ClassLike $class): array
+    {
+        $found = [];
+        foreach ($class->getMethod('__construct')?->stmts ?? [] as $statement) {
+            $chain = [];
+            for ($expr = $statement instanceof Stmt\Expression ? $statement->expr : null; $expr instanceof Expr\MethodCall; $expr = $expr->var) {
+                $chain[Values::name($expr->name)] = $expr;
+            }
+            if ($expr instanceof Expr\Variable && $expr->name === 'this' && isset($chain['middleware'])) {
+                $found[] = [RouteReader::names([$chain['middleware']->args[0] ?? null]), RouteReader::names($chain['only']->args ?? []), RouteReader::names($chain['except']->args ?? [])];
+            }
+        }
+
+        return $found;
+    }
+
+    /** Short names of middleware, groups of middleware, and the policies of models, as a list with keys. */
+    private function named(string $kind, Expr\Array_ $list, array &$facts): void
+    {
+        foreach ($list->items as $item) {
+            $key = $item?->key instanceof Node\Scalar\String_ ? $item->key->value : Values::classIn($item?->key);
+            if ($kind === 'middlewareGroups' && $key) {
+                array_push($facts['groups'], ...array_map(static fn (string $name) => [$key, $name], RouteReader::names([$item->value])));
+            } elseif ($key && ($class = Values::classIn($item->value))) {
+                $facts[$kind === 'policies' ? 'policies' : 'aliases'][] = [$key, $class];
+            }
+        }
     }
 
     /** The classes that a model turns its values into: $casts or casts(). */
@@ -830,9 +994,68 @@ final class FileReader
         }
     }
 
-    /** bind(), observe() and Event::listen(), wherever they are written. */
-    private function wiring(array $statements, array &$facts): void
+    /** Middleware and policies that are registered with a call, in bootstrap/app.php or in a provider. */
+    private function security(Expr\CallLike $call, string $name, ?string $first, ?string $text, array &$facts): void
     {
+        $second = Values::argument($call, 1);
+        if ($name === 'alias' && Values::argument($call, 0) instanceof Expr\Array_) {
+            $this->named('middlewareAliases', Values::argument($call, 0), $facts);
+        } elseif ($name === 'aliasMiddleware' && $text && ($class = Values::classIn($second))) {
+            $facts['aliases'][] = [$text, $class];
+        } elseif ($text && in_array($name, ['middlewareGroup', 'appendToGroup', 'prependToGroup', 'pushMiddlewareToGroup', 'prependMiddlewareToGroup'], true)) {
+            array_push($facts['groups'], ...array_map(static fn (string $one) => [$text, $one], RouteReader::names([$second])));
+        } elseif (in_array($name, ['api', 'web'], true) && $call instanceof Expr\MethodCall && $call->var instanceof Expr\Variable) {
+            foreach ($call->args as $argument) {
+                if ($argument instanceof Node\Arg && in_array($argument->name?->toString() ?? 'append', ['append', 'prepend'], true)) {
+                    array_push($facts['groups'], ...array_map(static fn (string $one) => [$name, $one], RouteReader::names([$argument])));
+                }
+            }
+        } elseif ($call instanceof Expr\StaticCall && str_ends_with((string) Values::name($call->class), 'Gate')) {
+            if ($name === 'policy' && $first && ($policy = Values::classIn($second))) {
+                $facts['policies'][] = [$first, $policy];
+            } elseif ($name === 'define' && $text) {
+                $class = Values::classIn($second instanceof Expr\Array_ ? $second->items[0]?->value : $second);
+                $method = $second instanceof Expr\Array_ && $second->items[1]?->value instanceof Node\Scalar\String_ ? $second->items[1]->value->value : '__invoke';
+                if ($class) {
+                    $facts['abilities'][] = [$text, $class, $method];
+                }
+            }
+        }
+    }
+
+    /** One entry of the schedule: { what, when, line }. The calls behind it say when. */
+    private function schedule(Expr\CallLike $call, string $name, array &$facts): void
+    {
+        $isSchedule = $call instanceof Expr\StaticCall ? str_ends_with((string) Values::name($call->class), 'Facades\Schedule') : $call instanceof Expr\MethodCall && $call->var instanceof Expr\Variable && $call->var->name === 'schedule';
+        if (!$isSchedule || !in_array($name, ['command', 'job', 'call'], true)) {
+            return;
+        }
+
+        $first = Values::argument($call, 0);
+        $method = null;
+        if ($name === 'call' && $first instanceof Expr\Array_ && $first->items[1]?->value instanceof Node\Scalar\String_) {
+            [$first, $method] = [$first->items[0]?->value, $first->items[1]->value->value];
+        }
+        $what = $name === 'command' ? CommandReader::named($first) : Values::describe($first, []);
+        if ($what) {
+            $facts['schedule'][] = ['kind' => $name, 'what' => $what, 'method' => $method, 'when' => $this->later[spl_object_id($call)] ?? [], 'line' => $call->getStartLine()];
+        }
+    }
+
+    /** bind(), observe() and Event::listen(), wherever they are written. */
+    private function wiring(array $statements, array &$facts, bool $hasSchedule): void
+    {
+        $this->later = [];
+        foreach ($hasSchedule ? $this->finder->findInstanceOf($statements, Expr\MethodCall::class) : [] as $last) { // the longest chain is met first
+            $chain = [];
+            for ($expr = $last; $expr instanceof Expr\MethodCall || $expr instanceof Expr\StaticCall; $expr = $expr instanceof Expr\MethodCall ? $expr->var : null) {
+                if (in_array(Values::name($expr->name), ['command', 'job', 'call'], true)) {
+                    $this->later[spl_object_id($expr)] ??= CommandReader::when(array_reverse($chain));
+                }
+                $chain[] = $expr;
+            }
+        }
+
         foreach ($this->finder->findInstanceOf($statements, Expr\CallLike::class) as $call) {
             if (!$call instanceof Expr\MethodCall && !$call instanceof Expr\StaticCall) {
                 continue;
@@ -840,6 +1063,9 @@ final class FileReader
 
             $name = Values::name($call->name);
             $first = Values::classIn(Values::argument($call, 0));
+            $text = Values::argument($call, 0) instanceof Node\Scalar\String_ ? Values::argument($call, 0)->value : null;
+            $this->security($call, (string) $name, $first, $text, $facts);
+            $this->schedule($call, (string) $name, $facts);
 
             if ($first && in_array($name, ['bind', 'singleton', 'scoped', 'bindIf', 'singletonIf'], true) && ($second = Values::argument($call, 1))) {
                 $new = $this->finder->findFirstInstanceOf([$second], Expr\New_::class);

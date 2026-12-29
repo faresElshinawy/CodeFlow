@@ -99,7 +99,7 @@
   const COLORS = {
     'Page': { ground: 'Background', bar: 'Top bar', card: 'Cards', control: 'Buttons', edge: 'Borders', ink: 'Text', soft: 'Quiet text', line: 'Arrows', accent: 'Main button and focus' },
     'Changes': { new: 'New', changed: 'Changed', deleted: 'Deleted' },
-    'Types of cards': { plain: 'Route and response', validation: 'Validation', controller: 'Controller', service: 'Service', own: 'Other classes', contract: 'Interface', model: 'Model', observer: 'Observer', job: 'Job' },
+    'Types of cards': { plain: 'Route, response and command', validation: 'Validation', controller: 'Controller', service: 'Service', own: 'Other classes', contract: 'Interface', gate: 'Middleware and policy', model: 'Model', observer: 'Observer', job: 'Job' },
   };
   const NAMES = Object.assign({}, ...Object.values(COLORS)), root = document.documentElement;
   const theme = () => (/light/.test(document.body.className) ? 'light' : 'dark');
