@@ -18,11 +18,13 @@ const FRAMEWORK = {
   request: /^Illuminate\\Foundation\\Http\\FormRequest$/,
   resource: /^Illuminate\\Http\\Resources\\Json\\/,
   rule: /^Illuminate\\Contracts\\Validation\\/,
+  thrown: /^(\w*(Exception|Error)|Throwable)$|^(Illuminate|Symfony|Psr)\\.*Exception$/,
   job: /^Illuminate\\(Contracts\\Queue\\ShouldQueue|Foundation\\Bus\\Dispatchable)$/,
 };
 const { Paths } = require('./files');
 const SCRIPT = '(script)'; // the name of the code outside functions
 const RULE_METHODS = ['validate', 'passes', '__invoke'];
+const RUN_BY = { through: ['handle', '__invoke'], pipe: ['handle', '__invoke'], call: ['run'], callOnce: ['run'] };
 
 class Linker {
   /** @param files Map(path -> { facts, text }) */
@@ -95,51 +97,106 @@ class Linker {
   /** Is every parent of the class in the project, apart from Laravel's own controller? Else a method may come from a package. */
   ownsAll(name) { const found = this.class(name); return Boolean(found) && [found.parent, ...found.traits].every((next) => !next || /^Illuminate\\/.test(next) || this.ownsAll(next)); }
 
+  /** Every class and interface that a class is a kind of, near ones first. */
+  ancestors(name, seen = new Set()) {
+    const found = this.class(name);
+    for (const next of found ? [found.parent, ...found.interfaces] : []) if (next && !seen.has(next.toLowerCase())) { seen.add(next.toLowerCase()); this.ancestors(next, seen); }
+    return seen;
+  }
+
+  /** The classes that can stand for an interface or an abstract class: Map(name -> [class]). */
+  get filled() {
+    if (this.byContract) return this.byContract;
+    this.byContract = new Map();
+    for (const found of this.classes.values()) if (found.kind !== 'interface' && found.kind !== 'functions') for (const name of this.ancestors(found.name)) {
+      const contract = this.classes.get(name);
+      if (contract && (contract.kind === 'interface' || contract.abstract)) this.byContract.set(name, [...(this.byContract.get(name) ?? []), found]);
+    }
+    return this.byContract;
+  }
+
+  /** The methods that fill an open one: a method of an interface, or an abstract one. */
+  fillers(key) {
+    const { class: owner, method } = this.method(key), own = method.name.toLowerCase(), keys = new Set();
+    for (const found of this.filled.get(owner.name.toLowerCase()) ?? []) {
+      const to = found.methods.has(own) ? `${found.name.toLowerCase()}::${own}` : this.find(found.name, own);
+      if (to && to !== key && !this.method(to).method.open) keys.add(to);
+    }
+    return [...keys];
+  }
+
+  /** Is this one of several classes that the project can choose from? */
+  isChoice(name) { return [...this.ancestors(name)].some((one) => { const found = this.classes.get(one); return found && (found.kind === 'interface' || found.abstract); }); }
+
   relation(model, name) { const key = this.find(model, name); return key && this.method(key).method.relation; }
 
-  /** The class of a described value. "?X" is a query for X, "*X" a list of X, null is not known. */
-  typeOf(value, self, depth = 0) {
-    if (!value || depth > 24) return null;
-    const next = (inner, owner = self) => this.typeOf(inner, owner, depth + 1);
-    const [kind, first, second] = value;
-    if (kind === 'this') return self;
-    if (kind === 'class') return first === 'self' || first === 'static' ? self : first === 'parent' ? this.class(self)?.parent ?? null : first;
-    if (kind === 'list') return `*${first}`;
-    if (kind === 'item') { const list = next(first); return list?.[0] === '*' ? list.slice(1) : null; }
-    if (kind === 'any') { for (const option of value.slice(1)) { const type = next(option); if (type) return type; } return null; }
-    if (kind === 'func') { const key = this.functions.get(first.toLowerCase()); return key ? next(this.method(key).method.returns, null) : null; }
+  /** The first class of a described value, see types(). */
+  typeOf(value, self) { return this.types(value, self)[0] ?? null; }
 
-    if (kind === 'prop') {
-      const owner = next(first);
-      if (!owner || '?*'.includes(owner[0])) return null;
+  /**
+   * The classes that a described value can have. "?X" is a query for X, "*X" a list of X, "~X" the name of the class X.
+   * An empty list: not known.
+   */
+  types(value, self, depth = 0) {
+    if (!value || depth > 24) return [];
+    const next = (inner, owner = self) => this.types(inner, owner, depth + 1), all = (list) => [...new Set(list.flat())];
+    const [kind, first, second] = value;
+    if (kind === 'this') return self ? [self] : [];
+    if (kind === 'class' || kind === 'one') {
+      const name = first === 'self' || first === 'static' ? self : first === 'parent' ? this.class(self)?.parent : first;
+      return name ? [kind === 'one' ? `~${name}` : name] : [];
+    }
+    if (kind === 'list') return [`*${first}`];
+    if (kind === 'many') return all(value.slice(1).map((one) => next(one).map((type) => `*${type}`)));
+    if (kind === 'item') return next(first).filter((type) => type[0] === '*').map((type) => type.slice(1));
+    if (kind === 'of') return next(first).filter((type) => type[0] === '~').map((type) => type.slice(1));
+    if (kind === 'any') return all(value.slice(1).map((one) => next(one)));
+    if (kind === 'func') { const key = this.functions.get(first.toLowerCase()); return key ? next(this.method(key).method.returns, null) : []; }
+    if (kind === 'const') return this.constant(next(['class', first])[0], second, depth);
+
+    if (kind === 'prop') return all(next(first).map((owner) => {
+      if ('?*~'.includes(owner[0])) return [];
       const property = this.property(owner, second);
       if (property) return next(property.type, property.self);
-      const relation = this.is(owner, 'model') && this.relation(owner, second);
-      return relation ? `${relation[1] ? '*' : ''}${relation[0]}` : null;
-    }
+      const model = this.is(owner, 'model'), relation = model && this.relation(owner, second), casts = model && this.class(owner)?.casts, cast = casts && Object.hasOwn(casts, second) && casts[second];
+      return relation ? [`${relation[1] ? '*' : ''}${relation[0]}`] : cast && this.class(cast) ? [cast] : [];
+    }));
 
-    const owner = kind === 'static' ? next(['class', first]) : next(first), name = second.toLowerCase();
-    if (!owner) return null;
-    if (owner[0] === '*') return ONE_OF_LIST.has(name) ? owner.slice(1) : SAME_LIST.has(name) ? owner : null;
-    if (owner[0] === '?') {
-      const model = owner.slice(1);
-      return RELATION_ENDS_IN_ONE.has(name) ? model : GIVES_LIST.has(name) ? `*${model}` : QUERY_IS_OVER.has(name) ? null : owner;
+    const name = second.toLowerCase();
+    return all((kind === 'static' ? next(['class', first]) : next(first)).map((owner) => {
+      if (owner[0] === '~') return [];
+      if (owner[0] === '*') return ONE_OF_LIST.has(name) ? [owner.slice(1)] : SAME_LIST.has(name) ? [owner] : [];
+      if (owner[0] === '?') {
+        const model = owner.slice(1);
+        return RELATION_ENDS_IN_ONE.has(name) ? [model] : GIVES_LIST.has(name) ? [`*${model}`] : QUERY_IS_OVER.has(name) ? [] : [owner];
+      }
+      const key = this.find(owner, second), model = this.is(owner, 'model');
+      if (key) {
+        const { method, class: declared } = this.method(key);
+        if (method.relation && model) return [`?${method.relation[0]}`];
+        const returned = method.returns;
+        return returned?.[0] === 'class' && ['self', 'static'].includes(returned[1]) ? [owner] : next(returned, declared.kind === 'trait' ? owner : declared.name);
+      }
+      if (this.class(owner)?.kind === 'enum') return name === 'from' || name === 'tryfrom' ? [owner] : name === 'cases' ? [`*${owner}`] : [];
+      if (!model) return [];
+      if (kind === 'call' && SAME_MODEL.has(name)) return [owner];
+      if (kind === 'call' && EVENTS[name]) return [];
+      return RELATION_ENDS_IN_ONE.has(name) ? [owner] : GIVES_LIST.has(name) ? [`*${owner}`] : QUERY_IS_OVER.has(name) ? [] : [`?${owner}`];
+    }));
+  }
+
+  /** A case of an enum, or what stands in a constant. */
+  constant(name, wanted, depth) {
+    for (let found = this.class(name), hops = 0; found && hops < 20; found = this.class(found.parent), hops++) {
+      if (found.cases?.includes(wanted)) return [found.name];
+      for (const one of [found, ...found.interfaces.map((next) => this.class(next)), ...found.traits.map((next) => this.class(next))]) if (one?.constants && Object.hasOwn(one.constants, wanted)) return this.types(one.constants[wanted], one.name, depth + 1);
     }
-    const key = this.find(owner, second), model = this.is(owner, 'model');
-    if (key) {
-      const { method, class: declared } = this.method(key);
-      if (method.relation && model) return `?${method.relation[0]}`;
-      const returned = method.returns;
-      return returned?.[0] === 'class' && ['self', 'static'].includes(returned[1]) ? owner : next(returned, declared.kind === 'trait' ? owner : declared.name);
-    }
-    if (!model) return null;
-    if (kind === 'call' && SAME_MODEL.has(name)) return owner;
-    if (kind === 'call' && EVENTS[name]) return null;
-    return RELATION_ENDS_IN_ONE.has(name) ? owner : GIVES_LIST.has(name) ? `*${owner}` : QUERY_IS_OVER.has(name) ? null : `?${owner}`;
+    return [];
   }
 
   /**
-   * What a method does: { kind, to, line, via } with kind calls, creates, answers, validates, queues or triggers, and
+   * What a method does: { kind, to, line, via } with kind calls, creates, answers, validates, queues, triggers, runs (a class from a
+   * list) or fills (the classes behind an open method), { kind: 'makes', made, line } for a class without a constructor, and
    * { kind: 'saves', model, name, observers, line }. `unknown` counts calls that may lead to the app but have no known class.
    */
   steps(key) {
@@ -153,6 +210,12 @@ class Linker {
     const self = found.class.kind === 'functions' ? null : found.class.name;
     let place = 0; // where in the file the step stands
     const push = (kind, to, line, more) => { if (to) steps.push({ kind, to, line, place, ...more }); };
+    if (found.method.open) { for (const to of this.fillers(key)) push('fills', to, found.method.line); return steps; }
+
+    const make = (name, line) => {
+      const to = this.find(name, '__construct');
+      if (to) push('creates', to, line); else if (this.class(name) && name.toLowerCase() !== self?.toLowerCase() && !this.is(name, 'thrown')) steps.push({ kind: 'makes', made: this.class(name).name, line, place });
+    };
 
     const send = (type, line, after) => {
       if (!type || '?*'.includes(type[0])) return;
@@ -170,17 +233,23 @@ class Linker {
       if (kind === 'func') push('calls', this.functions.get(rest[0].toLowerCase()), rest[1]);
       else if (kind === 'include') push('includes', this.script(this.paths.find(found.file, rest[0])), rest[1]);
       else if (kind === 'send') send(this.typeOf(rest[0], self), rest[1], rest[2]);
+      else if (kind === 'get') { for (const type of this.types(rest[0], self)) if (!'?*~'.includes(type[0]) && this.isChoice(type)) make(type, rest[1]); } // app(X::class) alone says little: only if X was chosen among others
+      else if (kind === 'callable') { for (const type of this.types(rest[0], self)) if (!'?*~'.includes(type[0])) push('calls', this.find(type, rest[1]), rest[2], { own: rest[0][0] === 'this' }); }
+      else if (kind === 'run') {
+        for (const type of this.types(rest[0], self)) { const name = type.replace(/^\*/, ''); if (name[0] === '~') push('runs', RUN_BY[rest[1]].map((one) => this.find(name.slice(1), one)).find(Boolean), rest[2]); }
+      }
       else if (kind === 'new') {
         const [name, line] = [this.typeOf(['class', rest[0]], self), rest[1]];
         if (this.is(name, 'resource')) push('answers', this.find(name, 'toArray'), line);
         else if (this.is(name, 'rule')) for (const method of RULE_METHODS) push('validates', this.find(name, method), line);
-        else push('creates', this.find(name, '__construct'), line);
+        else make(name, line);
       } else {
         const isStatic = kind === 'static';
         const [receiver, name, line, quiet, after] = rest;
-        const lower = name.toLowerCase(), type = isStatic ? this.typeOf(['class', receiver], self) : this.typeOf(receiver, self);
-        if (!type) { if (this.methodNames.has(lower)) steps.unknown++; continue; }
-        if (type[0] === '*') continue; // a method of Laravel's collection
+        const lower = name.toLowerCase(), types = isStatic ? this.types(['class', receiver], self) : this.types(receiver, self);
+        if (!types.length && this.methodNames.has(lower)) steps.unknown++;
+        for (const type of types) {
+        if (type[0] === '*' || type[0] === '~') continue; // a method of Laravel's collection
         const query = type[0] === '?', target = query ? type.slice(1) : type, model = this.is(target, 'model');
         const to = query ? this.find(target, `scope${name}`) : this.find(target, name) ?? (model ? this.find(target, `scope${name}`) : null);
         const called = to && !query && this.method(to).class.name.toLowerCase() !== target.toLowerCase() && this.bindings.has(target.toLowerCase()) ? { via: target.split('\\').at(-1) } : {};
@@ -188,6 +257,7 @@ class Linker {
         else if (isStatic && lower.startsWith('dispatch')) send(target, line, after);
         else if (isStatic && this.is(target, 'resource')) push('answers', this.find(target, 'toArray'), line);
         else if (model && EVENTS[lower] && (query || isStatic ? CREATES_ON_QUERY.has(lower) : true)) save(target, name, line, quiet);
+        }
       }
     }
     return steps;
@@ -216,7 +286,7 @@ class Linker {
   }
 
   /** The keys a step leads to. */
-  static targets(step) { return step.kind === 'saves' ? step.observers : [step.to]; }
+  static targets(step) { return step.kind === 'saves' ? step.observers : step.to ? [step.to] : []; }
 
   /** The form requests of a controller method, with the methods that Laravel calls on them. */
   requests(key) {

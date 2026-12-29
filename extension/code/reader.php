@@ -95,7 +95,12 @@ final class Values
         return $argument instanceof Node\Arg ? $argument->value : null;
     }
 
-    /** @param array<string, array|null> $variables */
+    /**
+     * What a value is, for the linker: ['class', X] an object of X, ['one', X] the name of the class X, ['many', ...] a list of these,
+     * ['item', list], ['of', name] an object of a named class, ['any', ...] one of several, and calls and properties of these.
+     *
+     * @param array<string, array|null> $variables
+     */
     public static function describe(?Expr $expr, array $variables, int $depth = 0): ?array
     {
         if ($expr === null || $depth > self::MAX_DEPTH) {
@@ -111,7 +116,20 @@ final class Values
             case $expr instanceof Expr\Clone_:
                 return $next($expr->expr);
             case $expr instanceof Expr\New_:
-                return $expr->class instanceof Node\Name ? ['class', $expr->class->toString()] : null;
+                return $expr->class instanceof Node\Name ? ['class', $expr->class->toString()] : ($expr->class instanceof Expr ? self::of($next($expr->class)) : null);
+            case $expr instanceof Expr\ClassConstFetch:
+                $class = self::name($expr->class);
+                $name = self::name($expr->name);
+
+                return $class && $name ? ($name === 'class' ? ['one', $class] : ['const', $class, $name]) : null;
+            case $expr instanceof Node\Scalar\String_:
+                return preg_match('/^\\\\?[A-Z]\w*(\\\\[A-Z]\w*)+$/', $expr->value) ? ['one', ltrim($expr->value, '\\')] : null;
+            case $expr instanceof Expr\Array_:
+                $items = array_filter(array_map(static fn ($item) => $next($item?->value), $expr->items), static fn (?array $item) => in_array($item[0] ?? null, ['class', 'one', 'const', 'of'], true));
+
+                return $items ? ['many', ...array_values($items)] : null;
+            case $expr instanceof Expr\ArrayDimFetch:
+                return ($of = $next($expr->var)) ? ['item', $of] : null;
             case $expr instanceof Expr\Ternary:
                 return self::either([$next($expr->if ?? $expr->cond), $next($expr->else)]);
             case $expr instanceof Expr\BinaryOp\Coalesce:
@@ -128,17 +146,24 @@ final class Values
             case $expr instanceof Expr\FuncCall:
                 $name = self::name($expr->name);
                 if (in_array($name, ['app', 'resolve'], true) && $expr->args) {
-                    return ($class = self::classIn(self::argument($expr, 0))) ? ['class', $class] : null;
+                    return self::of($next(self::argument($expr, 0)));
                 }
 
                 return $name ? ['func', $name] : null;
             case $expr instanceof Expr\StaticCall:
+                if ($expr->class instanceof Expr) {
+                    return ($of = self::of($next($expr->class))) && ($name = self::name($expr->name)) ? ['call', $of, $name] : null;
+                }
+
                 return ($class = self::name($expr->class)) && ($name = self::name($expr->name)) ? ['static', $class, $name] : null;
             case $expr instanceof Expr\MethodCall:
             case $expr instanceof Expr\NullsafeMethodCall:
                 $name = self::name($expr->name);
                 if (in_array($name, ['make', 'makeWith', 'get'], true) && ($class = self::classIn(self::argument($expr, 0)))) {
                     return ['class', $class]; // app()->make(X::class)
+                }
+                if (in_array($name, ['make', 'makeWith'], true) && self::isContainer($expr->var) && ($of = self::of($next(self::argument($expr, 0))))) {
+                    return $of;
                 }
                 $of = $next($expr->var);
 
@@ -148,7 +173,19 @@ final class Values
         return null;
     }
 
-    private static function either(array $options): ?array
+    /** An object of the class that a value names. */
+    public static function of(?array $name): ?array
+    {
+        return $name === null ? null : ($name[0] === 'one' ? ['class', $name[1]] : ['of', $name]);
+    }
+
+    /** app() or $this->app */
+    public static function isContainer(?Node $node): bool
+    {
+        return $node instanceof Expr\FuncCall ? self::name($node->name) === 'app' : $node instanceof Expr\PropertyFetch && in_array(self::name($node->name), ['app', 'container'], true);
+    }
+
+    public static function either(array $options): ?array
     {
         $known = array_values(array_filter($options));
 
@@ -224,9 +261,15 @@ final class StepCollector extends NodeVisitorAbstract
             $this->add($node, ['include', $file, $node->getStartLine()]);
         } elseif ($node instanceof Expr\New_ && $node->class instanceof Node\Name) {
             $this->add($node, ['new', $node->class->toString(), $node->getStartLine()]);
+        } elseif ($node instanceof Expr\New_ && $node->class instanceof Expr && ($what = Values::describe($node, $this->variables))) {
+            $this->add($node, ['get', $what, $node->getStartLine()]);
+        } elseif ($node instanceof Expr\Array_ && count($node->items) === 2 && $node->items[1]?->value instanceof Node\Scalar\String_ && preg_match('/^[a-zA-Z_]\w*$/', $node->items[1]->value->value) && ($what = Values::describe($node->items[0]?->value, $this->variables))) {
+            $this->add($node, ['callable', $what[0] === 'one' ? ['class', $what[1]] : $what, $node->items[1]->value->value, $node->getStartLine()]); // [$this, 'one']
         } elseif ($node instanceof Expr\FuncCall && ($name = Values::name($node->name))) {
             if (in_array($name, ['dispatch', 'dispatch_sync', 'event', 'broadcast'], true)) {
                 $this->send($node);
+            } elseif (in_array($name, ['app', 'resolve'], true) && $node->args) {
+                $this->get($node);
             } else {
                 $this->add($node, ['func', $name, $node->getStartLine()]);
             }
@@ -235,7 +278,14 @@ final class StepCollector extends NodeVisitorAbstract
                 $this->send($node);
             }
             $this->add($node->name, ['static', $class, $name, $node->name->getStartLine(), $this->quiet > 0, $this->afterCommit > 0]);
+        } elseif ($node instanceof Expr\StaticCall && $node->class instanceof Expr && ($name = Values::name($node->name))) {
+            $this->add($node->name, ['call', Values::of(Values::describe($node->class, $this->variables)), $name, $node->name->getStartLine(), $this->quiet > 0]); // $class::create()
         } elseif (($node instanceof Expr\MethodCall || $node instanceof Expr\NullsafeMethodCall) && ($name = Values::name($node->name))) {
+            if (in_array($name, ['through', 'pipe', 'call', 'callOnce'], true) && ($what = Values::describe(Values::argument($node, 0), $this->variables)) && in_array($what[0], ['one', 'many', 'any', 'const', 'prop'], true)) {
+                $this->add($node->name, ['run', $what, $name, $node->name->getStartLine()]); // a pipeline or a seeder starts these classes
+            } elseif ($name === 'make' && Values::isContainer($node->var)) {
+                $this->get($node);
+            }
             if (in_array($name, ['dispatch', 'dispatchSync', 'dispatchNow'], true)) {
                 $this->send($node);
             }
@@ -245,6 +295,14 @@ final class StepCollector extends NodeVisitorAbstract
         $this->count($node, -1);
 
         return null;
+    }
+
+    /** The container hands out an object: app(X::class). */
+    private function get(Expr\CallLike $call): void
+    {
+        if ($what = Values::describe($call, $this->variables)) {
+            $this->add($call, ['get', $what, $call->getStartLine()]);
+        }
     }
 
     private function add(Node $at, array $step): void
@@ -614,7 +672,7 @@ final class FileReader
         foreach ($class->getProperties() as $property) {
             $type = Values::type($property->type);
             foreach ($property->props as $one) {
-                $properties[$one->name->toString()] = $type ? ['class', $type] : null;
+                $properties[$one->name->toString()] = $type ? ['class', $type] : Values::describe($one->default, []);
                 if ($one->default instanceof Expr\Array_ && in_array($one->name->toString(), ['listen', 'bindings', 'singletons'], true)) {
                     $this->providerList($one->name->toString(), $one->default, $facts);
                 }
@@ -648,6 +706,13 @@ final class FileReader
             }
         }
 
+        $constants = [];
+        foreach ($class->getConstants() as $constant) {
+            foreach ($constant->consts as $one) {
+                $constants[$one->name->toString()] = Values::describe($one->value, []);
+            }
+        }
+
         $extends = $class instanceof Stmt\Interface_ ? $class->extends : ($class instanceof Stmt\Class_ && $class->extends ? [$class->extends] : []);
 
         return [
@@ -663,9 +728,36 @@ final class FileReader
             'parent' => $class instanceof Stmt\Class_ && $class->extends ? $class->extends->toString() : null,
             'interfaces' => $names($class instanceof Stmt\Interface_ ? $extends : $class->implements ?? []),
             'traits' => $traits,
+            'abstract' => $class instanceof Stmt\Class_ && $class->isAbstract(),
+            'cases' => array_values(array_map(static fn (Stmt\EnumCase $case) => $case->name->toString(), array_filter($class->stmts, static fn (Node $one) => $one instanceof Stmt\EnumCase))),
+            'constants' => (object) array_filter($constants),
+            'casts' => (object) $this->casts($class),
             'properties' => (object) array_filter($properties),
             'methods' => array_map($this->method(...), $class->getMethods()),
         ];
+    }
+
+    /** The classes that a model turns its values into: $casts or casts(). */
+    private function casts(Stmt\ClassLike $class): array
+    {
+        $list = null;
+        foreach ($class->getProperties() as $property) {
+            foreach ($property->props as $one) {
+                $list = $one->name->toString() === 'casts' ? $one->default : $list;
+            }
+        }
+        if ($method = $class->getMethod('casts')) {
+            $list = $this->finder->findFirstInstanceOf($method->stmts ?? [], Stmt\Return_::class)?->expr ?? $list;
+        }
+
+        $casts = [];
+        foreach ($list instanceof Expr\Array_ ? $list->items : [] as $item) {
+            if ($item?->key instanceof Node\Scalar\String_ && ($type = Values::classIn($item->value))) {
+                $casts[$item->key->value] = $type;
+            }
+        }
+
+        return $casts;
     }
 
     private function method(Stmt\ClassMethod|Stmt\Function_ $method): array
@@ -686,7 +778,7 @@ final class FileReader
         $returns = Values::type($method->returnType);
         if (!$returns && !$method->returnType) { // no declared type: a method that only returns one thing tells it too
             $found = $this->finder->findInstanceOf($method->stmts ?? [], Stmt\Return_::class);
-            $value = count($found) === 1 ? Values::describe($found[0]->expr, []) : null;
+            $value = Values::either(array_map(static fn (Stmt\Return_ $one) => Values::describe($one->expr, []), $found));
         }
 
         return [
@@ -696,6 +788,7 @@ final class FileReader
             'takes' => array_values(array_filter(array_map(static fn (Node\Param $parameter) => Values::type($parameter->type), $method->params))),
             'returns' => $list ? ['list', $list] : ($returns ? ['class', $returns] : $value ?? null),
             'relation' => $relation,
+            'open' => $method->stmts === null, // of an interface, or abstract: other classes fill it
             'steps' => $collector->steps, 'places' => $collector->places,
             'outline' => $collector->steps ? $this->outline->of($method->stmts ?? []) : [],
         ];

@@ -68,6 +68,23 @@ This works for code of your own project. Names from Laravel or other packages, a
 | "+3 unchanged steps" | More code that it uses, without changes. Click to see it |
 | An arrow | One uses the other. Click it to see the lines of code |
 | A dashed arrow | It runs later or on its own, such as a job or a listener |
+| A word on an arrow | What it is, when it is more than a call: "filled by", "makes", "extends", "runs" |
+
+### Your own classes
+
+Not everything is a controller or a service. Code Flow shows each class by what it is: interface, abstract class, trait, enum, function, or class with its folder. The arrows show how they belong together:
+
+| In your code | In the diagram |
+|---|---|
+| An interface or an abstract class | The classes that fill it. Changed ones always stand there, others fold if there are many |
+| A class that chooses between others | Which classes it makes |
+| A list such as `[HasStock::class, HasCredit::class]` | Each class of the list, also in a pipeline |
+| An enum, also one that a model casts a value to | Its methods |
+| A class or method in a variable | Followed, as long as the name is written in the code |
+
+A name that only exists while the program runs, such as one from the database, cannot be known. Such calls are counted, never guessed.
+
+![An interface, the classes behind it, and the class that makes them](docs/own-classes.png)
 
 ### Three ways to draw a feature
 

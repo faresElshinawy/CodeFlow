@@ -159,6 +159,16 @@ exports.run = async () => {
     await vscode.commands.executeCommand('codeFlow.pick', itemOf(sideBar.sections.list, 'OrderService.cancel()')[1].go);
     await until('the diagram', () => current().panel && session.flow?.title === 'Cancel order');
   });
+  await step('the button in the diagram shows and hides the side bar', async () => {
+    const sent = [], { panel } = current(), post = panel.webview.postMessage.bind(panel.webview);
+    await vscode.commands.executeCommand('codeFlow.list.focus'); await until('the side bar', () => sideBar.visible); await new Promise((resolve) => setTimeout(resolve, 800)); // VS Code is still showing it: a person is slower than this
+    panel.webview.postMessage = (message) => { sent.push(message); return post(message); };
+    await receive({ type: 'sideBar' }); await until('it to hide', () => !sideBar.visible);
+    await until('the button to know', () => sent.some((one) => one.type === 'sideBar' && !one.on)); await new Promise((resolve) => setTimeout(resolve, 800)); assert.ok(!sideBar.visible, 'it stays hidden');
+    await receive({ type: 'sideBar' }); await until('it to come back', () => sideBar.visible);
+    await until('the button to know again', () => sent.at(-1).type === 'sideBar' && sent.at(-1).on);
+    panel.webview.postMessage = post;
+  });
   await step('the right-click menu works from the lists and the diagram', async () => {
     const [id] = itemOf(sideBar.sections.list, 'OrderService.cancel()'), key = 'app\\services\\orderservice::cancel';
     await vscode.commands.executeCommand('codeFlow.menuTick', id); assert.ok(session.isTicked({ key }));

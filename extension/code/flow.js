@@ -5,7 +5,11 @@ const { diffRows, count, toLines, closeGaps } = require('./diff');
 const { shortName } = require('./features');
 
 const MAX_UNCHANGED = 8, MAX_CALLERS = 6;
-const NAMES = { observer: 'observer', validation: 'rule', response: 'resource', service: 'class', model: 'model', job: 'job', controller: 'controller', helper: 'helper', script: 'script' };
+const MOST_IN_COLUMN = 7, FEW_FILLERS = 3;
+/** What an arrow says when it is more than a call. */
+const WORDS = { makes: 'makes', runs: 'runs', extends: 'extends', 'is filled by': 'filled by' };
+const MAIN = new Set(['service', 'own', 'contract']); // these get a card of their own
+const NAMES = { observer: 'observer', validation: 'rule', response: 'resource', service: 'class', model: 'model', job: 'job', controller: 'controller', own: 'class', contract: 'interface', helper: 'helper', script: 'script' };
 const plural = (name) => (name === 'class' ? 'classes' : `${name}s`);
 
 /** The end of a long address. The full one stands in the title. */
@@ -36,13 +40,23 @@ class FlowBuilder {
     if (/\\Observers\\/.test(name) || [...linker.observers.values()].some((list) => list.includes(name))) return 'observer';
     if (linker.is(name, 'job') || /\\(Jobs|Listeners)\\/.test(name)) return 'job';
     if (/\\Controllers\\/.test(name) || this.controllers.has(name.toLowerCase())) return 'controller';
-    return 'service';
+    if (owner.kind === 'interface') return 'contract';
+    return owner.kind === 'class' && !owner.abstract && /\\Services?\\|Services?$/i.test(name) ? 'service' : 'own';
+  }
+
+  /** What stands above the name of a class, if its type does not say it already: what it is, and its folder. */
+  label(owner) {
+    const kind = { interface: 'Interface', trait: 'Trait', enum: 'Enum' }[owner.kind];
+    if (kind) return kind;
+    if (this.type(owner) !== 'own') return undefined;
+    const folder = owner.name.split('\\').slice(1, -1).at(-1);
+    return owner.abstract ? 'Abstract class' : folder ? `Class · ${folder}` : 'Class';
   }
 
   /** Gets a card of its own: a service, and in plain PHP also a function of another file. */
   isMain(key, start) {
     const { class: owner } = this.linker.method(key), type = this.type(owner);
-    return type === 'service' || (type === 'helper' && start.startsWith('functions in ') && !this.helpers.has(owner.name.toLowerCase()) && !start.startsWith(`${owner.name.toLowerCase()}::`));
+    return MAIN.has(type) || (type === 'helper' && start.startsWith('functions in ') && !this.helpers.has(owner.name.toLowerCase()) && !start.startsWith(`${owner.name.toLowerCase()}::`));
   }
 
   line(file, number) { return (toLines(this.linker.files.get(file)?.text)[number - 1] ?? '').trim(); }
@@ -53,7 +67,7 @@ class FlowBuilder {
     const rows = change ? diffRows(change.oldText, change.newText, method.line, change.oldLine) : toLines(linker.files.get(file).text).slice(method.line - 1, method.end).map((text, index) => ({ sign: ' ', line: method.line + index, text }));
     const indent = Math.min(...rows.filter((row) => row.text.trim()).map((row) => row.text.match(/^\s*/)[0].length));
     return {
-      flow: removed ? null : `method ${key}`, ...(owner.kind === 'functions' && method.name !== SCRIPT && { label: 'Function' }), type: method.name === SCRIPT ? 'script' : this.type(owner), name: owner.kind === 'functions' ? file.split('/').at(-1) : shortName(owner.name), method: callName(method.name), file, line: method.line,
+      flow: removed ? null : `method ${key}`, label: owner.kind === 'functions' ? (method.name === SCRIPT ? undefined : 'Function') : this.label(owner), type: method.name === SCRIPT ? 'script' : this.type(owner), name: owner.kind === 'functions' ? file.split('/').at(-1) : shortName(owner.name), method: callName(method.name), file, line: method.line,
       code: (method.name === SCRIPT ? closeGaps(rows) : rows.map((row) => row.sign + row.text.slice(indent))).join('\n'),
       ...(change && { key, state: change.state, oldLine: change.oldLine, ...count(rows) }), gone: removed, fileId: this.files.findIndex((one) => one.path === file || one.oldPath === file), unknown: linker.steps(key).unknown, ...more,
     };
@@ -66,7 +80,7 @@ class FlowBuilder {
     const { file, line, end } = found, fileId = this.files.findIndex((one) => (now ? one.path : one.oldPath) === file), change = this.files[fileId];
     const all = change ? (change.rows ??= diffRows(change.oldText ?? '', change.newText ?? '')) : null, at = (number) => all.findIndex((row) => row.line === number);
     const rows = !all ? toLines(this.linker.files.get(file).text).slice(line - 1, end).map((text) => ({ sign: ' ', text })) : now ? all.slice(at(line), at(end) + 1) : all.filter((row) => row.sign === '-' && row.old >= line && row.old <= end);
-    return { isClass: true, type: this.type(found), name: shortName(found.name), method: '', file, line, code: rows.map((row) => row.sign + row.text).join('\n'), oldLine: rows.find((row) => row.old)?.old ?? null, gone: !now, fileId, unknown: 0, flow: now ? `file ${file}` : null };
+    return { isClass: true, label: this.label(found), type: this.type(found), name: shortName(found.name), method: '', file, line, code: rows.map((row) => row.sign + row.text).join('\n'), oldLine: rows.find((row) => row.old)?.old ?? null, gone: !now, fileId, unknown: 0, flow: now ? `file ${file}` : null };
   }
 
   /** The steps of a method. Unchanged methods of the same class are replaced by what they do. */
@@ -85,7 +99,7 @@ class FlowBuilder {
 
   build(feature) {
     const { linker } = this, { route } = feature, cards = {}, links = new Map(), owners = new Map();
-    const columns = [route ? ['route'] : [], [], [], []], middle = [];
+    const columns = [route ? ['route'] : [], [], [], [], [], []], middle = [];
     if (route) cards.route = { type: 'route', name: `${route.file.split('/').at(-1)}:${route.line}`, method: `${route.verb} ${shortUri(route.uri)}`, file: route.file, line: route.line, code: ` ${this.line(route.file, route.line)}`, fileId: this.files.findIndex((file) => file.path === route.file), unknown: 0, missing: feature.missing && `${shortName(route.controller)}.${route.method ?? ''}()` };
 
     const link = (from, to, kind, at) => {
@@ -134,13 +148,61 @@ class FlowBuilder {
       };
       outcomes(controller, steps);
       for (const id of services) outcomes(id, cards[id].keys.flatMap((key) => this.stepsOf(key)));
+      this.relations([controller, ...services], { cards, columns, place, link });
       this.folds(cards, owners, { controller });
     }
 
     const used = columns.map((ids, column) => ({ ids, column })).filter(({ ids }) => ids.length);
     for (const { ids, column } of used) middle.push(column === 0 && route ? ids.at(ids.length > 1 ? 1 : 0) : ids[Math.floor((ids.length - 1) / 2)]);
     for (const card of Object.values(cards)) delete card.keys;
-    return withStory(this, { id: feature.id, title: feature.title, route: route ? `${route.verb} ${route.uri}` : feature.subtitle, cards, columns: used.map(({ ids }) => ids), middle, links: [...links.values()] }, feature);
+    return withStory(this, { id: feature.id, title: feature.title, route: route ? `${route.verb} ${route.uri}` : feature.subtitle, cards, columns: used.map(({ ids }) => ids), middle, links: [...links.values()].map((one) => (WORDS[one.kind] ? { ...one, label: WORDS[one.kind] } : one)) }, feature);
+  }
+
+  /**
+   * What the main classes are connected to: the classes they use, the classes behind an interface, who makes them and what they
+   * are built on. A full column takes no more cards: the rest stands in a row under the card that uses it.
+   */
+  relations(main, { cards, columns, place, link }) {
+    const { linker } = this, classOf = (key) => key.slice(0, key.lastIndexOf('::')), columnOf = (id) => columns.findIndex((ids) => ids.includes(id));
+    const isOpen = (key) => Boolean(linker.method(key)?.method.open), touched = (name) => [...(linker.class(name)?.methods.keys() ?? [])].some((method) => this.changed.has(`${name}::${method}`));
+    const has = (column) => column < columns.length && columns[column].length < MOST_IN_COLUMN;
+
+    /** A class stands to the right of the interface it fills, also when something calls it directly. */
+    const behind = (name) => { const found = Object.keys(cards).filter((id) => (cards[id].keys ?? []).some((key) => isOpen(key) && linker.fillers(key).some((one) => classOf(one) === name))).map(columnOf); return found.length ? Math.max(...found) : null; };
+
+    // Open methods first, then changed classes, then the others.
+    for (const [round, wanted] of [isOpen, (key) => touched(classOf(key)), () => true].entries()) for (const id of main) for (const step of cards[id].keys.flatMap((key) => this.stepsOf(key))) {
+      if ((step.kind !== 'calls' && step.kind !== 'runs') || step.own || !linker.method(step.to) || !this.isMain(step.to, '')) continue;
+      const to = classOf(step.to), column = (behind(to) ?? columnOf(id)) + 1;
+      if (to === id || main.includes(to) || (!cards[to] && (!wanted(step.to) || !has(column)))) continue;
+      if (round === 2 && !cards[to] && columns[column].length >= FEW_FILLERS + 1) continue; // many small helpers would hide the rest
+      link(id, place(to, column, () => this.card(step.to, { via: step.via }), [step.to]), step.kind, this.at(step));
+    }
+
+    for (const id of Object.keys(cards)) for (const key of (cards[id].keys ?? []).filter(isOpen)) {
+      const fills = linker.steps(key).map((step) => ({ ...step, from: key })), first = [...fills].sort((a, b) => touched(classOf(b.to)) - touched(classOf(a.to)));
+      for (const step of first.filter((one, index) => touched(classOf(one.to)) || (first.length <= FEW_FILLERS ? true : index < FEW_FILLERS - 1))) {
+        const to = classOf(step.to), column = columnOf(id) + 1;
+        if (to === id || (!cards[to] && !has(column))) continue;
+        link(id, place(to, column, () => this.card(step.to), [step.to]), 'is filled by', this.at(step));
+      }
+    }
+
+    // Who makes a class that is drawn, and what it is built on.
+    for (const id of Object.keys(cards)) {
+      const { keys, saved } = cards[id];
+      if (!keys || saved || id === 'route') continue;
+      for (const step of keys.flatMap((key) => this.stepsOf(key))) {
+        const made = step.kind === 'makes' ? step.made.toLowerCase() : step.kind === 'creates' ? classOf(step.to) : null;
+        if (made && made !== id && cards[made] && !linker.is(linker.class(made)?.name, 'thrown')) link(id, made, 'makes', this.at(step));
+      }
+      const parent = linker.class(id)?.parent, base = parent && linker.class(parent), wide = columnOf(id) + 1;
+      if (!base || !MAIN.has(this.type(base)) || !MAIN.has(cards[id].type)) continue;
+      const to = base.name.toLowerCase(), tells = touched(to) || [...base.methods.values()].some((method) => method.open); // a parent that all classes share says nothing about this one
+      if (!cards[to] && (!tells || wide < 3 || !has(wide))) continue;
+      const { file, line } = linker.class(id);
+      link(id, place(to, wide, () => this.classCard(to), []), 'extends', [file, line, this.line(file, line)]);
+    }
   }
 
   /** The methods that lead to a method, on the left of it. */
@@ -186,7 +248,7 @@ class FlowBuilder {
       for (const key of keys.slice(1)) rows.get(id).push(key);
       for (const key of keys) for (const step of this.stepsOf(key)) {
         if (step.kind === 'saves') { if (id !== controller) for (const to of step.observers) add(id, to); continue; }
-        if (step.kind === 'creates' && !this.changed.has(step.to)) continue;
+        if (!step.to || (step.kind === 'creates' && !this.changed.has(step.to))) continue;
         if (!main.has(step.to.slice(0, step.to.lastIndexOf('::'))) || this.changed.has(step.to)) add(id, step.to);
       }
     }
@@ -225,4 +287,4 @@ function withStory(builder, flow, feature) {
   return Object.assign(flow, { chart: story.chart(feature.key, feature.route), sequence: story.sequence(feature.key, feature.route) });
 }
 
-module.exports = { withStory, FlowBuilder, TYPES: ['route', ...Object.keys(NAMES)] };
+module.exports = { withStory, FlowBuilder, MAIN, TYPES: ['route', ...Object.keys(NAMES)] };

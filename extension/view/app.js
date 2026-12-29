@@ -17,7 +17,7 @@
   const showCompare = (compare) => { $('#from').replaceChildren(...compareOptions(compare)); $('#from').value = ['now', 'last'].includes(compare.kind) ? compare.kind : 'shown'; $('#from').title = [compare.label, compare.detail].filter(Boolean).join('\n'); };
 
   $('#app').replaceWith(
-    el('header', {}, el('h1', {}, 'Code Flow'), el('button', { id: 'showList', onclick: () => ask({ type: 'showList' }) }, 'Show side bar'),
+    el('header', {}, el('button', { id: 'back', disabled: true, title: 'Back to what you saw before', onclick: () => { const id = view.past.pop(); if (id) pick(id, { back: true, stay: true }); } }, '← Back'), el('h1', {}, 'Code Flow'), el('button', { id: 'sideBar', onclick: () => ask({ type: 'sideBar' }) }, 'Show side bar'),
       el('label', {}, el('span', { class: 'hidden' }, 'What to compare'), el('select', { id: 'from', onchange: (event) => ask({ type: 'from', id: event.target.value }) },
         ...compareOptions({ kind: 'now' }))),
       el('button', { id: 'explore', onclick: () => ask({ type: 'choose' }) }, 'Draw a folder or file…'), el('span', { class: 'grow' }), el('button', { id: 'copyNotes', hidden: true, onclick: () => ask({ type: 'copyNotes' }) }),
@@ -29,7 +29,7 @@
         el('div', { class: 'names' },
           el('span', { id: 'features', role: 'group', 'aria-label': 'Changed features', hidden: true }, el('button', { id: 'previousFeature', class: 'arrow', 'aria-label': 'Previous feature', onclick: () => toFeature(-1) }, '‹'), el('button', { id: 'nextFeature', class: 'arrow', 'aria-label': 'Next feature', onclick: () => toFeature(1) }, '›')),
           el('h2', { id: 'title', tabindex: -1 }), el('select', { id: 'featureList', hidden: true, 'aria-label': 'Go to a changed feature', onchange: (event) => pick(event.target.value, { stay: true }) }), el('span', { id: 'featureCount' }),
-          el('button', { id: 'back', class: 'quiet', hidden: true, onclick: () => { const id = view.past.pop(); if (id) pick(id, { back: true }); } }, '← Back'), el('button', { id: 'up', class: 'quiet', hidden: true, onclick: () => pick(view.flow.up) }, 'Folder above'),
+          el('button', { id: 'up', class: 'quiet', hidden: true, onclick: () => pick(view.flow.up) }, 'Folder above'),
           el('label', { id: 'names', hidden: true }, el('input', { type: 'checkbox', id: 'byName', onchange: (event) => { view.names = event.target.checked; request(view.pick); } }), 'Also show files that only name each other'),
           el('div', { class: 'styles', id: 'styles', role: 'group', 'aria-label': 'Drawing', hidden: true })),
         el('p', { id: 'route' }), el('p', { id: 'note', hidden: true }),
@@ -95,7 +95,7 @@
   const COLORS = {
     'Page': { ground: 'Background', bar: 'Top bar', card: 'Cards', control: 'Buttons', edge: 'Borders', ink: 'Text', soft: 'Quiet text', line: 'Arrows', accent: 'Main button and focus' },
     'Changes': { new: 'New', changed: 'Changed', deleted: 'Deleted' },
-    'Types of cards': { plain: 'Route and response', validation: 'Validation', controller: 'Controller', service: 'Service', model: 'Model', observer: 'Observer', job: 'Job' },
+    'Types of cards': { plain: 'Route and response', validation: 'Validation', controller: 'Controller', service: 'Service', own: 'Other classes', contract: 'Interface', model: 'Model', observer: 'Observer', job: 'Job' },
   };
   const NAMES = Object.assign({}, ...Object.values(COLORS)), root = document.documentElement;
   const theme = () => (/light/.test(document.body.className) ? 'light' : 'dark');
@@ -351,7 +351,7 @@
 
   const titleRow = (flow) => {
     styleMenu(flow);
-    $('#back').hidden = !view.past.length;
+    enable([[$('#back'), view.past.length > 0], [$('#sideBar'), true]]);
     $('#up').hidden = !flow?.up;
     $('#names').hidden = !flow?.canName; $('#byName').checked = Boolean(view.names);
     $('#note').hidden = !flow?.note; $('#note').textContent = flow?.note ?? '';
@@ -483,6 +483,7 @@
       if (id && popup.open) flow.cards[id] ? showCard(id, flow.cards[id]) : popup.close();
     },
     compare: ({ compare }) => showCompare(compare),
+    sideBar: ({ on }) => { $('#sideBar').textContent = on ? 'Hide side bar' : 'Show side bar'; },
     style: ({ style }) => { view.style = style; if (view.flow && !(view.pick in pages)) drawFlow(true); },
     colors: ({ colors }) => { view.colors = colors; applyColors(); },
     card: ({ id, card }) => showCard(id, card),

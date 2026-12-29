@@ -30,7 +30,8 @@ function fileLinks(linker) {
     const { file } = linker.method(key);
     for (const step of linker.steps(key)) {
       if (step.kind === 'saves') add(file, linker.class(step.model)?.file, 'saves', step.line);
-      else add(file, linker.method(step.to).file, step.kind, step.line);
+      else if (step.kind === 'makes') add(file, linker.class(step.made)?.file, 'makes', step.line);
+      else if (step.kind !== 'fills') add(file, linker.method(step.to).file, step.kind, step.line); // that a class fills an interface is written in the class
     }
   }
   for (const found of linker.classes.values()) {
@@ -160,9 +161,8 @@ class Explorer {
     const { facts } = this.linker.files.get(file), main = facts?.classes[0], fileId = this.model.files.findIndex((one) => one.path === file), change = this.model.files[fileId];
     const methods = [...(facts?.classes ?? []).flatMap((found) => found.methods.map((method) => [found.name, method])), ...[...(facts?.functions ?? []), ...(this.linker.script(file) ? [facts.script] : [])].map((method) => [`functions in ${file}`, method])]
       .map(([owner, method]) => { const key = `${owner.toLowerCase()}::${method.name.toLowerCase()}`; return { id: `method ${key}`, name: callName(method.name), state: this.model.changed.get(key)?.state }; });
-    const kinds = { interface: 'Interface', trait: 'Trait', enum: 'Enum' };
     return {
-      whole: true, flow: `file ${file}`, type: facts?.routes.length ? 'route' : this.linker.script(file) && !main ? 'script' : main ? this.builder.type(this.linker.class(main.name)) : 'helper', ...(kinds[main?.kind] && { label: kinds[main.kind] }),
+      whole: true, flow: `file ${file}`, type: facts?.routes.length ? 'route' : this.linker.script(file) && !main ? 'script' : main ? this.builder.type(this.linker.class(main.name)) : 'helper', label: main && !facts.routes.length ? this.builder.label(this.linker.class(main.name)) : undefined,
       name: main ? shortName(main.name) : bare(file), method: methods.length === 1 ? '1 method' : `${methods.length} methods`, methods, file, line: main?.line ?? 1, fileId, unknown: 0,
       ...(change && { state: change.state, ...count(change.rows ??= diffRows(change.oldText ?? '', change.newText ?? '')) }), ...more,
     };

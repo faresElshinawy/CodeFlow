@@ -6,6 +6,7 @@ const { callName, SCRIPT } = require('./linker');
 
 const LONGEST = 34, MOST_ROWS = 7, MOST_ACTORS = 8, MOST_CALLS = 34;
 const LONG_TEXT = 90;
+const { MAIN } = require('./flow');
 const cut = (text) => (text.length > LONG_TEXT ? `${text.slice(0, LONG_TEXT)}…` : text);
 const classOf = (key) => key.slice(0, key.lastIndexOf('::'));
 
@@ -21,10 +22,12 @@ class Story {
       this.cards[id] ??= builder.saved({ ...step, from });
       return id;
     }
-    if (step.kind === 'creates' && !builder.changed.has(step.to)) return null;
+    const made = step.kind === 'makes' ? step.made : step.kind === 'creates' ? linker.method(step.to).class.name : null;
+    if (made && linker.isChoice(made)) { const id = `class ${made.toLowerCase()}`; this.cards[id] ??= builder.classCard(made); return id; } // one of several that the project can choose from
+    if (!step.to || (step.kind === 'creates' && !builder.changed.has(step.to))) return null;
     const changed = builder.changed.has(step.to), type = builder.type(linker.method(step.to).class);
     if (!changed && type === 'helper' && !from.startsWith('functions in ')) return null;
-    if (!changed && classOf(step.to) === classOf(from) && !builder.stepsOf(step.to).some((one) => one.kind === 'saves' || one.kind === 'queues' || (one.to && builder.type(linker.method(one.to).class) === 'service'))) return null;
+    if (!changed && classOf(step.to) === classOf(from) && !builder.stepsOf(step.to).some((one) => one.kind === 'saves' || one.kind === 'queues' || (one.to && MAIN.has(builder.type(linker.method(one.to).class))))) return null;
     this.cards[step.to] ??= builder.card(step.to, step.kind === 'queues' ? { label: step.after ? 'Job, queued after commit' : 'Job' } : step.kind === 'triggers' ? { label: `Listener of ${step.event.split('\\').at(-1)}` } : {});
     return step.to;
   }
@@ -38,9 +41,9 @@ class Story {
       for (const one of steps) if (!one.used && one.step.place >= first && one.step.place <= last) {
         one.used = true;
         const card = this.cardOf(one.step, key);
-        if (card && found.at(-1)?.card !== card) found.push({ card, to: one.step.to, kind: one.step.kind });
+        if (card && found.at(-1)?.card !== card) found.push({ card, to: one.step.to, kind: one.step.kind, place: one.step.place });
       }
-      return found;
+      return this.choices(found, key);
     };
     const read = (outline) => outline.flatMap(([kind, ...rest]) => {
       if (kind === 'do') return take(...rest);
@@ -52,6 +55,19 @@ class Story {
       return yes.length ? [...before, { ask: cut(text), rows: yes }, ...no] : [...before, { ask: `not (${cut(text)})`, rows: no }];
     });
     return [...read(this.linker.method(key).method.outline ?? []), ...take(0, Infinity)];
+  }
+
+  /** Several classes at one place: only one of them runs, or each of a list. An interface leads to the classes that fill it. */
+  choices(items, key) {
+    const groups = [];
+    for (const item of items) { const last = groups.at(-1); if (last && last[0].place === item.place && last[0].kind === item.kind && ['calls', 'runs', 'fills'].includes(item.kind)) last.push(item); else groups.push([item]); }
+    return groups.flatMap((group) => {
+      if (group.length > 1) return [{ loop: group[0].kind === 'runs' ? `each of ${group.length} classes` : `one of ${group.length} classes`, word: group[0].kind === 'runs' ? 'each' : 'one of', rows: group }];
+      const [item] = group, open = item.kind === 'calls' && item.to !== key && this.linker.method(item.to)?.method.open, fills = open ? this.linker.steps(item.to) : [];
+      if (!fills.length) return group;
+      const first = [...fills].sort((a, b) => this.builder.changed.has(b.to) - this.builder.changed.has(a.to));
+      return [item, { loop: fills.length === 1 ? 'the class behind it' : `one of ${fills.length} classes behind it`, word: 'one of', rows: first.map((step) => ({ card: this.cardOf(step, item.to) ?? step.to })) }];
+    });
   }
 
   chart(start, route) {
@@ -71,7 +87,7 @@ class Story {
     const chart = way.slice(0, LONGEST).map((item) => {
       if (!item.rows) return { card: item.card };
       const rows = this.flat(item.rows), leave = !item.loop && rows.at(-1)?.leave && !rows.at(-1).deep ? rows.pop() : null;
-      return { ...(item.loop ? { loop: item.loop } : { ask: item.ask, yes: leave?.leave, bad: leave?.bad }), rows: rows.slice(0, MOST_ROWS), more: Math.max(0, rows.length - MOST_ROWS) };
+      return { ...(item.loop ? { loop: item.loop, word: item.word } : { ask: item.ask, yes: leave?.leave, bad: leave?.bad }), rows: rows.slice(0, MOST_ROWS), more: Math.max(0, rows.length - MOST_ROWS) };
     });
     return [{ start: route ? `${route.verb} ${route.uri}` : this.flow.title }, ...chart, ...(way.length > LONGEST ? [{ note: `${way.length - LONGEST} more steps are not drawn` }] : []), { end: last?.leave || 'done', bad: last?.bad }];
   }
@@ -106,7 +122,7 @@ class Story {
     const deepest = route ? 2 : 1;
     const walk = (key, from, depth) => {
       for (const step of builder.stepsOf(key)) {
-        if (step.kind === 'creates' || (step.to && classOf(step.to) === classOf(key))) continue;
+        if (['creates', 'makes', 'fills'].includes(step.kind) || (step.to && classOf(step.to) === classOf(key))) continue;
         const card = this.cardOf(step, step.from);
         if (!card) continue;
         if (step.kind === 'saves') {
@@ -117,6 +133,10 @@ class Story {
         }
         const to = actor(classOf(step.to), card), name = linker.method(step.to).method.name, later = step.kind === 'queues' || step.kind === 'triggers';
         call(from, to, later ? (step.after ? 'after commit' : step.kind === 'triggers' ? step.event.split('\\').at(-1) : 'queued') : name === SCRIPT ? 'includes' : callName(name), later ? 'queued' : '', card);
+        if (linker.method(step.to).method.open) { // the interface hands it on to one of its classes: the changed ones, or all if they are few
+          const fills = linker.steps(step.to), few = fills.length <= 2 ? fills : fills.filter((one) => builder.changed.has(one.to));
+          for (const one of few) { const own = cardFor(one.to); call(to, actor(classOf(one.to), own), callName(linker.method(one.to).method.name), 'behind', own); }
+        }
         const inside = !later && to && depth < deepest && !seen.has(step.to) && builder.isMain(step.to, start);
         if (!inside) continue;
         seen.add(step.to);

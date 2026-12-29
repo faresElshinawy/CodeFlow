@@ -712,3 +712,80 @@ test('names that are unclear or unknown lead nowhere', async () => {
   one.answer({ type: 'names', card: 'nothing' });
   assert.equal(sent.at(-1).now, undefined);
 });
+
+/** Classes of one's own, without anything of Laravel. */
+const own = (() => {
+  const files = {}, put = (name, body) => { const parts = name.split('\\'); files[`app/${name.replace(/\\/g, '/')}.php`] = `<?php\nnamespace App\\${parts.slice(0, -1).join('\\')};\n${body}\n`; };
+  put('Contracts\\Gateway', 'interface Gateway { public function pay(int $n): bool; }');
+  for (const name of ['Stripe', 'Paypal']) put(`Gateways\\${name}`, `class ${name} extends BaseGateway implements \\App\\Contracts\\Gateway {\n    public function pay(int $n): bool { return $this->send($n); }\n    protected function sign() {}\n}`);
+  put('Gateways\\BaseGateway', 'abstract class BaseGateway {\n    protected function send($n) { $this->sign(); return true; }\n    abstract protected function sign();\n}');
+  put('Gateways\\GatewayFactory', "class GatewayFactory { public function make(string $n): \\App\\Contracts\\Gateway { return match ($n) { 'stripe' => new Stripe(), 'paypal' => app(Paypal::class) }; } }");
+  for (const name of ['HasStock', 'HasCredit']) put(`Checks\\${name}`, `class ${name} { public function handle($order, $next) { return $next($order); } }`);
+  put('Checks\\Registry', 'class Registry {\n    private array $checks = [HasStock::class, HasCredit::class];\n    public function run($order) { foreach ($this->checks as $check) { app($check)->handle($order, fn ($x) => $x); } }\n}');
+  put('Orders\\Status', "enum Status: string { case Open = 'open'; public function next(): self { return self::Open; } }");
+  put('Orders\\Bill', "class Bill extends \\Illuminate\\Database\\Eloquent\\Model { protected $casts = ['status' => Status::class]; }");
+  put('Orders\\Checkout', `class Checkout {
+    const CHECKS = [\\App\\Checks\\HasStock::class];
+    public function __construct(private \\App\\Gateways\\GatewayFactory $factory, private \\App\\Checks\\Registry $checks) {}
+    public function run($order, Bill $bill, \\Illuminate\\Database\\Eloquent\\Model $any) {
+        $this->checks->run($order);
+        $this->factory->make('stripe')->pay(1);
+        Status::Open->next();
+        Status::tryFrom('open')->next();
+        $bill->status->next();
+        app(\\Illuminate\\Pipeline\\Pipeline::class)->send($order)->through(self::CHECKS)->thenReturn();
+        $class = \\App\\Gateways\\Stripe::class;
+        (new $class)->pay(2);
+        array_map([$this, 'one'], []);
+        $any->created_at->format('x');
+        $method = 'secret'; $this->$method();
+    }
+    public function one($x) {}
+}`);
+  files['composer.json'] = '{}';
+  return files;
+})();
+const ownProject = () => { const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'code-flow-own-')); test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); git(folder, 'init', '-q'); write(folder, own); git(folder, 'add', '-A'); git(folder, 'commit', '-qm', 'x'); return folder; };
+const ownSession = async (folder = ownProject()) => { const { sent, session: one } = session(folder); await one.refresh(0); const steps = (key) => one.model.linker.steps(key).map(({ kind, to, made }) => `${kind} ${to ?? made}`); return { one, sent, steps, draw: (id) => { one.answer({ type: 'explore', id }); return sent.at(-1).flow; } }; };
+const RUN = 'app\\orders\\checkout::run';
+
+test('own classes: every relation that is written in the code is followed', async () => {
+  const { steps } = await ownSession();
+  assert.deepEqual(steps('app\\contracts\\gateway::pay').sort(), ['fills app\\gateways\\paypal::pay', 'fills app\\gateways\\stripe::pay']);
+  assert.deepEqual(steps('app\\gateways\\basegateway::sign').sort(), ['fills app\\gateways\\paypal::sign', 'fills app\\gateways\\stripe::sign']);
+  assert.deepEqual(steps('app\\gateways\\gatewayfactory::make'), ['makes App\\Gateways\\Stripe', 'makes App\\Gateways\\Paypal']);
+  assert.deepEqual(steps('app\\checks\\registry::run'), ['calls app\\checks\\hasstock::handle', 'calls app\\checks\\hascredit::handle']);
+  const run = steps(RUN), NEXT = 'calls app\\orders\\status::next';
+  for (const one of ['calls app\\checks\\registry::run', 'calls app\\contracts\\gateway::pay', 'runs app\\checks\\hasstock::handle', 'calls app\\gateways\\stripe::pay', 'calls app\\orders\\checkout::one']) assert.ok(run.includes(one), one);
+  assert.equal(run.filter((one) => one === NEXT).length, 3); // a case, tryFrom() and a cast of a model
+  assert.ok(!run.some((one) => one.includes('secret'))); // a name that only exists at run time is never guessed
+});
+
+test('own classes: a card says what it is, and Service only where the project says so', async () => {
+  const { one, draw } = await ownSession(), { linker } = one.model, label = (name) => one.builder.label(linker.class(name));
+  assert.deepEqual(['App\\Contracts\\Gateway', 'App\\Gateways\\BaseGateway', 'App\\Orders\\Status', 'App\\Gateways\\Stripe'].map(label), ['Interface', 'Abstract class', 'Enum', 'Class · Gateways']);
+  const flow = draw(`method ${RUN}`), links = flow.links.map(({ from, to, kind }) => `${from.replace('app\\', '')} ${kind} ${to.replace('app\\', '')}`);
+  for (const wanted of ['orders\\checkout calls contracts\\gateway', 'contracts\\gateway is filled by gateways\\stripe', 'contracts\\gateway is filled by gateways\\paypal', 'gateways\\gatewayfactory makes gateways\\stripe', 'gateways\\gatewayfactory makes gateways\\paypal', 'gateways\\stripe extends gateways\\basegateway']) assert.ok(links.includes(wanted), `${wanted}\n${links.join('\n')}`);
+  for (const card of Object.values(flow.cards)) assert.notEqual(card.label ?? card.type, 'service');
+  assert.ok(flow.links.every(({ from, to }) => flow.cards[from] && flow.cards[to]));
+  const service = await (async () => { const { model } = await result; return new FlowBuilder(model); })();
+  assert.equal(service.type(service.linker.class('App\\Services\\OrderService')), 'service');
+});
+
+test('own classes: the flowchart says that one of several classes runs', async () => {
+  const { draw } = await ownSession(), { chart, cards, sequence } = draw(`method ${RUN}`), behind = chart.find((step) => step.loop === 'one of 2 classes behind it');
+  assert.equal(behind.word, 'one of');
+  assert.deepEqual(behind.rows.map((row) => cards[row.card].name).sort(), ['Paypal', 'Stripe']);
+  for (const step of chart) for (const id of [step.card, ...(step.rows ?? []).map((row) => row.card)]) assert.ok(!id || cards[id], id);
+  for (const id of [...sequence.who, ...sequence.calls.map((call) => call[4])]) assert.ok(cards[id], id);
+});
+
+test('own classes: a change behind an interface belongs to the code that uses the interface', async () => {
+  const folder = ownProject(), file = 'app/Gateways/Paypal.php';
+  write(folder, { [file]: own[file].replace('return $this->send($n);', 'return $this->send($n + 1);') });
+  const { draw } = await ownSession(folder), flow = draw(`method ${RUN}`), card = flow.cards['app\\gateways\\paypal'];
+  assert.equal(card.state, 'changed');
+  assert.equal(flow.columns.flat().includes('app\\gateways\\paypal'), true);
+  const interfaceFile = draw('file app/Contracts/Gateway.php');
+  assert.deepEqual(interfaceFile.links.filter(({ kind }) => /is a kind of/.test(kind)).length, 2);
+});
