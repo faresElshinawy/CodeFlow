@@ -27,12 +27,12 @@ To update: `git pull`, `python pack.py`, then the last command with `--force`, a
 
 ## Review your changes
 
-1. **Open Code Flow.** Click its icon in the side bar, or press Shift+Alt+D. The number on the icon counts the changed files that you have not reviewed.
+1. **Open Code Flow.** Click its icon in the side bar, or press Shift+Alt+D. The number on the icon counts the changes that you have not reviewed.
 2. **Pick a feature** in the list, for example "Cancel order". The changed methods are listed under it. A click on one opens exactly that change.
 3. **Click "Start review"** above the diagram. A window shows the first change, with old lines in red and new lines in green.
 4. **Check it.** Click **Reviewed** at the bottom to tick it, or the + or − beside a line to write a note. The circle on a card in the diagram ticks it too.
 5. **Click "Next change"** beside it, or press N. After the last change it goes on to the next feature.
-6. **Look at "Shared code" and "Other changes"** too. Not every change belongs to one feature.
+6. **Click "12 of 40 changes reviewed"** at the top. It shows everything that is still open, also what belongs to no feature. Changed imports and comments do not need a tick of their own.
 7. **Copy your notes** with the button at the top, and paste them into a message.
 
 ![The window with one change](docs/change.png)

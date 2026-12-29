@@ -901,3 +901,25 @@ test('a change in middleware or a command is found where it belongs', async () =
   const { cards } = draw(`method ${ORDERS}::store`);
   assert.equal(cards.middleware.folds[0], 'app\\http\\middleware\\checkstock::handle');
 });
+
+test('reviewing every method finishes a file, unless something else in it has to be looked at', async () => {
+  const folder = ownProject(), name = 'app/Gateways/Stripe.php', factory = 'app/Gateways/GatewayFactory.php';
+  write(folder, { [name]: own[name].replace('class Stripe', 'use App\\Orders\\Status;\n\n// a comment\nclass Stripe').replace('$this->send($n)', '$this->send($n + 1)'),
+    [factory]: own[factory].replace('class GatewayFactory { ', 'class GatewayFactory { public int $tries = 3;\n').replace("'stripe' => new Stripe()", "'stripe' => new Stripe(1)"),
+    'app/Gateways/Fresh.php': '<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Gateways;\n\nfinal class Fresh\n{\n    public function go() {}\n}\n', 'app/Imports.php': '<?php\nuse App\\X;\n' });
+  const { one, sent } = await ownSession(folder), names = (file) => last(sent, 'review').open[fileOf(one, file)].names, { list } = last(sent, 'list');
+  assert.deepEqual([names(name), names('app/Gateways/Fresh.php'), names('app/Imports.php')], [['pay()'], ['go()'], ['outside the methods']]);
+  assert.deepEqual(names(factory), ['make()', 'outside the methods']); // a property counts
+  assert.deepEqual(list.otherFiles.map((id) => [list.files[id].path, list.files[id].beside]).sort(), [[factory, true], ['app/Imports.php', false]].sort());
+  for (const key of one.model.changed.keys()) one.answer({ type: 'tick', method: key, on: true, version: one.turn });
+  assert.deepEqual([names(name), names('app/Gateways/Fresh.php'), names(factory)], [[], [], ['outside the methods']]);
+  for (const id of list.otherFiles) one.answer({ type: 'tick', file: id, on: true, version: one.turn });
+  assert.ok(last(sent, 'review').open.every((file) => !file.names.length)); // everything the screen offers was ticked, so nothing may be left
+});
+
+test('a trait that is added to a class is no import', async () => {
+  const folder = ownProject(), name = 'app/Checks/HasStock.php';
+  write(folder, { [name]: own[name].replace('class HasStock { ', 'class HasStock {\n    use Logs;\n    ').replace('return $next($order);', 'return $next($order) ;') });
+  const { one, sent } = await ownSession(folder);
+  assert.deepEqual(last(sent, 'review').open[fileOf(one, name)].names, ['handle()', 'outside the methods']);
+});

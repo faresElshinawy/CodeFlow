@@ -151,7 +151,7 @@ exports.run = async () => {
     assert.match((await list.getTreeItem(id)).accessibilityInformation.label, /^Cancel order, PUT .* not reviewed$/);
     assert.equal(notes.top.length, 1);
     assert.equal(files.top.length, session.model.files.length);
-    assert.equal(list.view.badge.value, session.parts.filter((parts) => parts.some((part) => !session.ticks.has(part))).length);
+    assert.equal(list.view.badge.value, session.parts.flat().filter((part) => !session.ticks.has(part)).length);
   });
   await step('a click on a change in the side bar opens the diagram there', async () => {
     current().panel.dispose(); await until('closed', () => !current().panel);
