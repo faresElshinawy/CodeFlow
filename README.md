@@ -127,7 +127,9 @@ Right-click a card or an item of the list for more: open the file or the diff, s
 
 ## Choose your own colors
 
-Click **Colors** at the top of the diagram. You can change the background, cards, text, buttons, the marks for new, changed and deleted, and the color of each type of card. You see every change at once, and a line below tells you if some text gets hard to read. **Back to the original colors** undoes it all. Dark and light themes have their own colors.
+Background, text, cards and buttons follow your VS Code theme. Only colors with a meaning are Code Flow's own: the types of cards, the marks for new, changed and deleted, and the main button.
+
+To change any of them, click **Colors** at the top of the diagram. You can change the background, cards, text, buttons, the marks for new, changed and deleted, and the color of each type of card. You see every change at once, and a line below tells you if some text gets hard to read. **Back to the original colors** undoes it all. Dark and light themes have their own colors.
 
 ## Keyboard
 
