@@ -39,7 +39,7 @@ function page(webview, folder) {
 }
 
 /** Only real colors, for names that exist: { dark: { ground: '#0c0f14' }, light: {} }. */
-const COLOR_NAMES = ['ground', 'bar', 'card', 'control', 'edge', 'ink', 'soft', 'line', 'accent', 'new', 'changed', 'deleted', 'plain', 'validation', 'controller', 'service', 'model', 'observer', 'job'];
+const COLOR_NAMES = ['ground', 'bar', 'card', 'control', 'edge', 'ink', 'soft', 'line', 'accent', 'new', 'changed', 'deleted', 'plain', 'validation', 'controller', 'service', 'own', 'contract', 'model', 'observer', 'job'];
 function cleanColors(colors) {
   const clean = (own) => Object.fromEntries(COLOR_NAMES.filter((name) => /^#[0-9a-f]{6}$/i.test(own?.[name] ?? '')).map((name) => [name, own[name].toLowerCase()]));
   return { dark: clean(colors?.dark), light: clean(colors?.light) };
@@ -116,10 +116,10 @@ async function openProject(context, folder, sideBar) {
 
   const receive = async (message) => {
     if (message.type === 'style') return ['cards', 'flowchart', 'sequence'].includes(message.style) ? store.update('style', message.style) : undefined;
-    if (message.type === 'ready') { project.panel?.webview.postMessage({ type: 'style', style: store.get('style', 'cards') }); project.sendColors(); project.panelReady(); return session.refresh(0); }
+    if (message.type === 'ready') { project.panel?.webview.postMessage({ type: 'style', style: store.get('style', 'cards') }); project.sendColors(); project.sendSideBar(); project.panelReady(); return session.refresh(0); }
     if (message.type === 'colors') return vscode.workspace.getConfiguration('codeFlow').update('colors', cleanColors(message.colors), vscode.ConfigurationTarget.Global);
     if (message.type === 'picked') return sideBar.select(message.id);
-    if (message.type === 'showList') return vscode.commands.executeCommand('codeFlow.list.focus');
+    if (message.type === 'sideBar') return project.showSideBar(!sideBar.visible);
     if (message.type === 'refresh') return session.refresh(0);
     if (message.type === 'from') return project.compare(message.id);
     if (message.type === 'choose') return choose(project);
@@ -142,6 +142,15 @@ async function openProject(context, folder, sideBar) {
     copy: (text) => vscode.env.clipboard.writeText(text),
 
     sendColors() { project.panel?.webview.postMessage({ type: 'colors', colors: cleanColors(vscode.workspace.getConfiguration('codeFlow').get('colors')) }); },
+
+    /** The button in the diagram says what it will do: show the side bar, or hide it. */
+    sendSideBar() { project.panel?.webview.postMessage({ type: 'sideBar', on: sideBar.visible }); },
+    async showSideBar(on) {
+      if (on) return vscode.commands.executeCommand('codeFlow.list.focus', { preserveFocus: true });
+      await vscode.commands.executeCommand('workbench.action.closeSidebar');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      if (sideBar.visible) await vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar'); // the user moved it to the other side
+    },
 
     /** Changes what is compared. @param kind now, last, commit or branch. The last two ask which one. */
     async compare(kind) {
@@ -178,6 +187,7 @@ async function openProject(context, folder, sideBar) {
     if (session.compare.kind === 'commit') return; // a commit never changes
     if (project.panel || sideBar.visible) session.refresh(); else project.stale = true;
   };
+  watched.push(sideBar.onDidChangeVisibility(() => project.sendSideBar()));
   watched.push(vscode.workspace.onDidSaveTextDocument((document) => { if (document.uri.fsPath.startsWith(root + path.sep)) refresh(); }));
   // Git's own events wait until the window is in front. Changes from another program should not.
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, '**/*'));

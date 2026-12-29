@@ -21,6 +21,8 @@ window.codeFlowDraw = (() => {
     validation: ['Validation', '--validation', 'M19 25.5l4 4 8-9'],
     controller: ['Controller', '--controller', 'M18 25h6M24 25l6-5M24 25l6 5'],
     service: ['Service', '--service', 'M25 18l7 3.5-7 3.5-7-3.5zM18 26l7 3.5 7-3.5'],
+    own: ['Class', '--own', 'M19 19h12v12h-12zM19 23.500h12'],
+    contract: ['Interface', '--contract', 'M20 25a5 5 0 1 0 10 0a5 5 0 1 0-10 0'],
     model: ['Model', '--model', 'M19 20.5c0-1.4 2.7-2.5 6-2.5s6 1.1 6 2.5-2.7 2.5-6 2.5-6-1.1-6-2.5v8c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-8'],
     observer: ['Observer', '--observer', 'M17 25c4.5-7 11.500-7 16 0-4.500 7-11.500 7-16 0zM23 25a2 2 0 1 0 4 0a2 2 0 1 0-4 0'],
     job: ['Job', '--job', 'M18 25a7 7 0 1 0 14 0a7 7 0 1 0-14 0M25 21v4.500l3 1.500'],
@@ -90,6 +92,10 @@ window.codeFlowDraw = (() => {
       for (const point of points) { d += curve(x, y, point.in, point.y) + `H${point.out}`; [x, y] = [point.out, point.y]; }
       if (points.length) { const middle = points[points.length >> 1]; text = [(middle.in + middle.out) / 2, middle.y - 7, 'middle']; }
       d += curve(x, y, end - side * 9, endY); head = `M${end - side * 10} ${endY - 6}v12L${end} ${endY}z`;
+    } else if (Math.abs(a.x - b.x) < 5 && between.some((node) => Math.abs(node.offsetLeft - a.x) < 5 && node.offsetTop > Math.min(a.y, b.y) && node.offsetTop < Math.max(a.y, b.y))) {
+      const x = Math.max(a.x + a.w, b.x + b.w), y1 = a.y + a.h / 2, y2 = b.y + b.h / 2, out = x + 26; // around the cards between them
+      d = `M${a.x + a.w} ${y1}C${out} ${y1} ${out} ${y1} ${out} ${y1 + Math.sign(y2 - y1) * 26}V${y2 - Math.sign(y2 - y1) * 26}C${out} ${y2} ${out} ${y2} ${b.x + b.w + 9} ${y2}`;
+      head = `M${b.x + b.w + 10} ${y2 - 6}v12L${b.x + b.w} ${y2}z`; text = [out + 6, (y1 + y2) / 2, 'start'];
     } else if (Math.abs(a.x - b.x) < 5) {
       const x = a.x + a.w / 2, down = b.y > a.y, y1 = down ? a.y + a.all : a.y, y2 = down ? b.y : b.y + to.offsetHeight;
       const tip = down ? -9 : 9;
@@ -172,13 +178,17 @@ window.codeFlowDraw = (() => {
     };
     const nodes = new Map(flow.columns.flat().map((id) => [id, flow.cards[id] ? node(id) : el('div', { class: 'node bend' })])), lines = svg('svg', { width: 1, height: 1 });
     world.append(...nodes.values(), lines); // the arrows come after the cards for the keyboard, and lie under them
-    place(world, nodes, flow.columns, flow.middle, flow.labels ? 96 : 58, flow.labels || flow.close ? 24 : 44);
+    place(world, nodes, flow.columns, flow.middle, flow.labels || flow.links.some((link) => link.label) ? 96 : 58, flow.labels || flow.close ? 24 : 44);
     const cards = new Map([...nodes].filter(([id]) => flow.cards[id]));
     lightUp(world, cards, flow.links.map((link) => {
       const line = wire(nodes.get(link.from), nodes.get(link.to), { dashed: ['queues', 'triggers'].includes(link.kind), onclick: () => on.link(link), title: `${flow.cards[link.from].name} ${link.kind} ${flow.cards[link.to].name}`, between: link.bends ? [] : [...cards.values()], bends: link.bends?.map((id) => nodes.get(id)), label: link.label });
       lines.append(line);
       return [line, link.from, link.to];
     }));
+    // An arrow around the top or the bottom card needs room too.
+    const { y, height } = lines.getBBox(), over = Math.max(0, Math.ceil(-y));
+    for (const node of over ? [...nodes.values(), lines] : []) node.style.top = `${(parseFloat(node.style.top) || 0) + over}px`;
+    world.style.height = `${Math.max(world.offsetHeight + over, Math.ceil(y + height) + over)}px`;
   };
 
   // ---------- flowchart ----------
@@ -191,7 +201,7 @@ window.codeFlowDraw = (() => {
       if (step.ask || step.loop) {
         const shape = step.ask ? '6,1 94,1 99.500,50 94,99 6,99 0.500,50' : '1,1 99,1 99,99 1,99', head = el(open ? 'button' : 'div', { class: `ask ${step.loop ? 'loop' : ''}`, 'data-row': step.card, style: place(1), ...open }, svg('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, svg('polygon', { points: shape })), el('span', {}, step.ask ?? step.loop));
         const rows = (step.rows ?? []).map((one) => el('div', { class: 'branchrow', style: one.deep ? `padding-left: ${one.deep * 14}px` : null }, one.card ? rowOf(flow, one.card, on) : el('span', { class: `said ${one.bad ? 'bad' : ''}` }, one.text ?? one.leave)));
-        box.append(head, el('div', { class: 'right', style: place(2) }, el('b', {}, step.loop ? 'each' : 'yes')),
+        box.append(head, el('div', { class: 'right', style: place(2) }, el('b', {}, step.loop ? step.word ?? 'each' : 'yes')),
           el('div', { class: 'branch', style: place(3) }, rows.length > 0 && el('div', { class: 'folded' }, ...rows, step.more > 0 && el('span', { class: 'said' }, `and ${step.more} more`)), step.yes ? el('div', { class: `leave ${step.bad ? 'bad' : ''}` }, step.yes) : step.ask && el('span', { class: 'said' }, 'then it goes on below')));
       } else if (step.card && !step.end) {
         const card = flow.cards[step.card], found = change(card);
@@ -217,7 +227,7 @@ window.codeFlowDraw = (() => {
     for (const id of who) {
       const card = flow.cards[id];
       box.append(el('div', { class: 'life', style: `left: ${centre(id)}px; top: 66px; height: ${height - 66}px` }),
-        el('button', { class: 'actor', style: `${tone(card.type)}; left: ${centre(id) - wide / 2}px; width: ${wide}px`, 'data-vscode-context': on.context?.(card, id), onclick: () => on.card(id) }, el('span', { class: 'kind' }, TYPES[card.type][0]), el('span', { class: 'name', title: card.name }, card.name)));
+        el('button', { class: 'actor', style: `${tone(card.type)}; left: ${centre(id) - wide / 2}px; width: ${wide}px`, 'data-vscode-context': on.context?.(card, id), onclick: () => on.card(id) }, el('span', { class: 'kind' }, /^(own|contract)$/.test(card.type) || card.label === 'Enum' ? card.label.split(' · ')[0] : TYPES[card.type][0]), el('span', { class: 'name', title: card.name }, card.name)));
     }
     calls.forEach(([from, to, text, kind = '', open], index) => {
       const a = centre(from), b = centre(to), target = open ?? (kind === 'back' ? from : to), found = kind !== 'back' && change(flow.cards[target]);
