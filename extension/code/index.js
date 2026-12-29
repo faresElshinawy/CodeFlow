@@ -31,7 +31,7 @@ class Index {
     const result = { now: new Map(), old: new Map() };
     for (const file of now) {
       if (!file) continue;
-      const facts = this.facts.get(file.key);
+      const facts = this.facts.get(file.key) ?? { error: 'PHP gave no answer for this file' };
       if (facts.error) { // half-typed code: keep the last version that could be read
         const good = texts.has(file.path) ? null : this.good.get(file.path);
         if (good) used.add(good.key);
@@ -42,7 +42,7 @@ class Index {
         result.now.set(file.path, entry);
       }
     }
-    for (const file of before) result.old.set(file.path, { text: file.text, facts: this.facts.get(file.key).error ? null : this.facts.get(file.key) });
+    for (const file of before) result.old.set(file.path, { text: file.text, facts: this.facts.get(file.key)?.error ? null : this.facts.get(file.key) ?? null });
     for (const key of this.facts.keys()) if (!used.has(key)) this.facts.delete(key);
     return result;
   }

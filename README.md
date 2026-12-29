@@ -47,6 +47,26 @@ To update: `git pull`, `python pack.py`, then the last command with `--force`, a
 | An arrow | One uses the other. Click it to see the lines of code |
 | A dashed arrow | It runs later or on its own, such as a job or a listener |
 
+### Three ways to draw a feature
+
+The buttons beside the title switch between them. Your choice is remembered.
+
+| Drawing | It answers |
+|---|---|
+| Cards | Which parts are there, and how are they connected? |
+| Flowchart | What happens, and what decides it? |
+| Sequence | Who calls whom, in which order? |
+
+![A feature as a flowchart](docs/flowchart.png)
+
+In the flowchart, the steps run from top to bottom. What happens only sometimes stands on the right, behind "yes" or "each". A long flowchart can be scrolled. Hold Ctrl to zoom instead.
+
+![The same feature as a sequence diagram](docs/sequence.png)
+
+The sequence diagram keeps to the main path: the controller, its services, and what they save, queue and answer. Below it you see how many smaller calls are left out.
+
+**All changed files** has two views as well: a list, and a map of the changed folders and how they use each other.
+
 ### The list in the side bar
 
 | Section | What is in it |
@@ -150,10 +170,6 @@ A first look at a very large project takes a few seconds. After that, only chang
 - Middleware, Blade views, WordPress hooks and the routes of other frameworks are not in the diagram.
 - The order of steps is the order in the code, not a recording of a real request.
 
-## What comes next
-
-- [ ] Other drawings: flowchart, sequence diagram and map. The [design page](design/mockup.html) shows how they will look
-
 ## Work on it
 
 There is nothing to build. After a change, pack and install again.
@@ -168,7 +184,7 @@ extension/   extension.js and project.js connect it to VS Code
   code/      reads PHP and works out which method calls which
   review/    ticks, notes, stage and discard
   view/      the diagram
-design/      the design page, with an invented shop
+design/      the first design, with an invented shop. Open mockup.html in a browser
 test/        the tests, with another small invented shop
 pack.py      makes code-flow.vsix
 ```

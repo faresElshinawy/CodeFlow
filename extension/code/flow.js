@@ -130,7 +130,7 @@ class FlowBuilder {
     const used = columns.map((ids, column) => ({ ids, column })).filter(({ ids }) => ids.length);
     for (const { ids, column } of used) middle.push(column === 0 && route ? ids.at(ids.length > 1 ? 1 : 0) : ids[Math.floor((ids.length - 1) / 2)]);
     for (const card of Object.values(cards)) delete card.keys;
-    return { id: feature.id, title: feature.title, route: route ? `${route.verb} ${route.uri}` : feature.subtitle, cards, columns: used.map(({ ids }) => ids), middle, links: [...links.values()] };
+    return withStory(this, { id: feature.id, title: feature.title, route: route ? `${route.verb} ${route.uri}` : feature.subtitle, cards, columns: used.map(({ ids }) => ids), middle, links: [...links.values()] }, feature);
   }
 
   /** The methods that lead to a method, on the left of it. */
@@ -208,4 +208,11 @@ class FlowBuilder {
   }
 }
 
-module.exports = { FlowBuilder, TYPES: ['route', ...Object.keys(NAMES)] };
+/** Adds what the flowchart and the sequence diagram need. */
+function withStory(builder, flow, feature) {
+  if (!feature.key) return flow;
+  const { Story } = require('./story'), story = new Story(builder, flow);
+  return Object.assign(flow, { chart: story.chart(feature.key, feature.route), sequence: story.sequence(feature.key, feature.route) });
+}
+
+module.exports = { withStory, FlowBuilder, TYPES: ['route', ...Object.keys(NAMES)] };

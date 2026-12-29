@@ -151,7 +151,8 @@ class Linker {
     const found = this.method(key);
     if (!found) return steps;
     const self = found.class.kind === 'functions' ? null : found.class.name;
-    const push = (kind, to, line, more) => { if (to) steps.push({ kind, to, line, ...more }); };
+    let place = 0; // where in the file the step stands
+    const push = (kind, to, line, more) => { if (to) steps.push({ kind, to, line, place, ...more }); };
 
     const send = (type, line, after) => {
       if (!type || '?*'.includes(type[0])) return;
@@ -161,10 +162,11 @@ class Linker {
     };
     const save = (model, name, line, quiet) => {
       const observers = quiet ? [] : (this.observers.get(model.toLowerCase()) ?? []).flatMap((observer) => EVENTS[name.toLowerCase()].map((event) => this.find(observer, event))).filter(Boolean);
-      steps.push({ kind: 'saves', model, name, line, observers: [...new Set(observers)] });
+      steps.push({ kind: 'saves', model, name, line, place, observers: [...new Set(observers)] });
     };
 
-    for (const [kind, ...rest] of found.method.steps) {
+    for (const [index, [kind, ...rest]] of found.method.steps.entries()) {
+      place = found.method.places[index];
       if (kind === 'func') push('calls', this.functions.get(rest[0].toLowerCase()), rest[1]);
       else if (kind === 'include') push('includes', this.script(this.paths.find(found.file, rest[0])), rest[1]);
       else if (kind === 'send') send(this.typeOf(rest[0], self), rest[1], rest[2]);

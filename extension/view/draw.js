@@ -124,17 +124,20 @@ window.codeFlowDraw = (() => {
     }
   };
 
+  /** One step as a single line: under a card, or in a branch of the flowchart. */
+  const rowOf = (flow, id, on) => {
+    const card = flow.cards[id], found = change(card), badge = found && on.badge?.(id), name = card.whole || card.type === 'script' ? card.name : `${card.name}.${card.method}`;
+    return el('button', { 'data-row': id, 'data-vscode-context': on.context?.(card, id), class: found ? `is-${found.state}` : null, style: tone(card.type), 'aria-label': [name, found && `${found.state}, ${found.added} lines added, ${found.removed} removed`, badge && badge.title].filter(Boolean).join(', '), onclick: () => on.card(id) },
+      el('span', { class: 'kindbar' }), found && stateDot(found.state), name, found && el('span', { class: 'end' }, ...numbers(found.added, found.removed), badge));
+  };
+
   /**
    * Draws a flow as cards.
    * @param on { open: Set of opened folds, card(id), link(link), fold(name), badge(id) } - `badge` may add to the state line
    */
   const MOST_CHANGES = 4;
   const drawCards = (world, flow, on) => {
-    const row = (id) => {
-      const card = flow.cards[id], found = change(card), badge = found && on.badge?.(id), name = card.whole || card.type === 'script' ? card.name : `${card.name}.${card.method}`;
-      return el('button', { 'data-row': id, 'data-vscode-context': on.context?.(card, id), class: found ? `is-${found.state}` : null, style: tone(card.type), 'aria-label': [name, found && `${found.state}, ${found.added} lines added, ${found.removed} removed`, badge && badge.title].filter(Boolean).join(', '), onclick: () => on.card(id) },
-        el('span', { class: 'kindbar' }), found && stateDot(found.state), name, found && el('span', { class: 'end' }, ...numbers(found.added, found.removed), badge));
-    };
+    const row = (id) => rowOf(flow, id, on);
     const fold = (name, ids, closed, opened) => {
       if (!ids.length) return [];
       const open = on.open.has(name), touched = ids.some((id) => change(flow.cards[id]));
@@ -178,15 +181,65 @@ window.codeFlowDraw = (() => {
     }));
   };
 
+  // ---------- flowchart ----------
+  /** Steps from top to bottom. What happens only sometimes stands on the right, behind "yes" or "each". */
+  const drawChart = (world, flow, on) => {
+    const box = el('div', { class: 'chart' });
+    flow.chart.forEach((step, index) => {
+      const place = (column) => `grid-column: ${column}; grid-row: ${index * 2 + 1}`, before = flow.chart[index - 1], open = step.card && { onclick: () => on.card(step.card) };
+      if (index) box.append(el('div', { class: 'down', style: `grid-row: ${index * 2}` }, before.ask && el('b', {}, before.yes ? 'no' : '')));
+      if (step.ask || step.loop) {
+        const shape = step.ask ? '6,1 94,1 99.500,50 94,99 6,99 0.500,50' : '1,1 99,1 99,99 1,99', head = el(open ? 'button' : 'div', { class: `ask ${step.loop ? 'loop' : ''}`, style: place(1), ...open }, svg('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, svg('polygon', { points: shape })), el('span', {}, step.ask ?? step.loop));
+        const rows = (step.rows ?? []).map((one) => el('div', { class: 'branchrow', style: one.deep ? `padding-left: ${one.deep * 14}px` : null }, one.card ? rowOf(flow, one.card, on) : el('span', { class: `said ${one.bad ? 'bad' : ''}` }, one.text ?? one.leave)));
+        box.append(head, el('div', { class: 'right', style: place(2) }, el('b', {}, step.loop ? 'each' : 'yes')),
+          el('div', { class: 'branch', style: place(3) }, rows.length > 0 && el('div', { class: 'folded' }, ...rows, step.more > 0 && el('span', { class: 'said' }, `and ${step.more} more`)), step.yes ? el('div', { class: `leave ${step.bad ? 'bad' : ''}` }, step.yes) : step.ask && el('span', { class: 'said' }, 'then it goes on below')));
+      } else if (step.card && !step.end) {
+        const card = flow.cards[step.card], found = change(card);
+        box.append(el('button', { class: `step ${found ? `is-${found.state}` : ''}`, 'data-row': step.card, 'data-vscode-context': on.context?.(card, step.card), ...open, style: `${tone(card.type)}; ${place(1)}` },
+          el('span', { class: 'kind' }, card.label ?? TYPES[card.type][0]), el('span', { class: 'name' }, card.name), el('span', { class: 'method' }, card.method), found && el('span', { class: 'state' }, stateDot(found.state), found.state, ...numbers(found.added, found.removed))));
+      } else box.append(el(open ? 'button' : 'div', { class: `step edge ${step.bad ? 'bad' : ''} ${step.note ? 'note' : ''}`, ...open, style: place(1) }, step.start ?? step.end ?? step.note));
+    });
+    world.append(box);
+    Object.assign(world.style, { width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px` });
+  };
+
+  // ---------- sequence ----------
+  /** One column for each class, and the calls between them from top to bottom. */
+  const drawSequence = (world, flow, on) => {
+    const { who, calls, left } = flow.sequence, head = 104, line = 46, height = head + calls.length * line + 30;
+    const probe = el('div', { class: 'actor' }, ...who.map((id) => el('span', { class: 'name' }, flow.cards[id].name)), ...calls.map(([, , text]) => el('span', { class: 'said' }, text)));
+    for (const span of probe.children) span.style.cssText = 'display: block; width: max-content';
+    world.append(probe);
+    const wide = Math.max(150, Math.min(300, probe.offsetWidth + 14)), step = wide + 18;
+    probe.remove();
+    const centre = (id) => who.indexOf(id) * step + wide / 2;
+    const box = el('div', { class: 'sequence', style: `width: ${who.length * step - 18}px; height: ${height + (left ? 24 : 0)}px` });
+    for (const id of who) {
+      const card = flow.cards[id];
+      box.append(el('div', { class: 'life', style: `left: ${centre(id)}px; top: 66px; height: ${height - 66}px` }),
+        el('button', { class: 'actor', style: `${tone(card.type)}; left: ${centre(id) - wide / 2}px; width: ${wide}px`, 'data-vscode-context': on.context?.(card, id), onclick: () => on.card(id) }, el('span', { class: 'kind' }, TYPES[card.type][0]), el('span', { class: 'name', title: card.name }, card.name)));
+    }
+    calls.forEach(([from, to, text, kind = '', open], index) => {
+      const a = centre(from), b = centre(to), target = open ?? (kind === 'back' ? from : to), found = kind !== 'back' && change(flow.cards[target]);
+      box.append(el('button', { class: `call ${kind} ${b > a ? 'ltr' : 'rtl'}`, 'data-row': target, 'aria-label': `${flow.cards[from].name} ${kind === 'back' ? 'answers' : 'calls'} ${flow.cards[to].name}: ${text}${found ? `, ${found.state}` : ''}`, style: `left: ${Math.min(a, b)}px; width: ${Math.abs(a - b)}px; top: ${head + index * line}px`, onclick: () => on.card(target) }, el('span', {}, found && stateDot(found.state), text)));
+    });
+    if (left) box.append(el('span', { class: 'said', style: `position: absolute; left: 0; top: ${height}px` }, `${left} more calls to other classes are not drawn.`));
+    world.append(box);
+    Object.assign(world.style, { width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px` });
+  };
+
   // ---------- moving and zooming ----------
   const viewport = (stage, world) => {
     const eye = { x: 0, y: 0, scale: 1 };
+    let tall = false; // too high to be read as a whole: then the wheel moves it up and down
     const look = () => { world.style.transform = `translate(${eye.x}px, ${eye.y}px) scale(${eye.scale})`; };
     const fit = () => {
       const width = world.offsetWidth, height = world.offsetHeight;
       eye.scale = Math.max(0.3, Math.min(1.25, (stage.clientWidth - 48) / width, (stage.clientHeight - 36) / height));
       eye.x = Math.max(16, (stage.clientWidth - width * eye.scale) / 2);
       eye.y = Math.max(14, (stage.clientHeight - height * eye.scale) / 2);
+      tall = eye.scale < 0.75 && height / width > stage.clientHeight / stage.clientWidth;
+      if (tall) { eye.scale = Math.min(1, Math.max(0.5, (stage.clientWidth - 48) / width)); eye.x = Math.max(16, (stage.clientWidth - width * eye.scale) / 2); eye.y = 14; }
       look();
     };
     const zoom = (factor, x = stage.clientWidth / 2, y = stage.clientHeight / 2) => {
@@ -194,7 +247,7 @@ window.codeFlowDraw = (() => {
       Object.assign(eye, { x: x - (x - eye.x) * ratio, y: y - (y - eye.y) * ratio, scale: next });
       look();
     };
-    stage.addEventListener('wheel', (event) => { event.preventDefault(); const box = stage.getBoundingClientRect(); zoom(Math.exp(-event.deltaY * 0.0012), event.clientX - box.left, event.clientY - box.top); }, { passive: false });
+    stage.addEventListener('wheel', (event) => { event.preventDefault(); if (tall && !event.ctrlKey) { eye.y -= event.deltaY; eye.x -= event.deltaX; look(); return; } const box = stage.getBoundingClientRect(); zoom(Math.exp(-event.deltaY * 0.0012), event.clientX - box.left, event.clientY - box.top); }, { passive: false });
     stage.addEventListener('pointerdown', (event) => {
       if (event.target.closest('button, g.wire[role=button]')) return;
       stage.setPointerCapture(event.pointerId); stage.classList.add('drag');
@@ -259,5 +312,5 @@ window.codeFlowDraw = (() => {
   /** The ids of everything that changed in a flow, in reading order. */
   const changesOf = (flow) => [...new Set(flow.columns.flat().flatMap((id) => { const card = flow.cards[id]; return card ? [id, ...(card.folds ?? []), ...(card.deep ?? [])] : []; }))].filter((id) => change(flow.cards[id]));
 
-  return { painter, changesOf, $, el, svg, TYPES, tone, icon, check, rows, change, stateDot, dot, numbers, place, wire, lightUp, drawCards, viewport };
+  return { drawChart, drawSequence, painter, changesOf, $, el, svg, TYPES, tone, icon, check, rows, change, stateDot, dot, numbers, place, wire, lightUp, drawCards, viewport };
 })();
