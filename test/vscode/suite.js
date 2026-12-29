@@ -161,6 +161,12 @@ exports.run = async () => {
     await vscode.commands.executeCommand('codeFlow.menuOpen', id); assert.match(vscode.window.activeTextEditor.document.fileName, /OrderService\.php$/);
     await vscode.commands.executeCommand('codeFlow.menuFlow', id); await until('its flow', () => session.flow?.title === 'OrderService.cancel()');
   });
+  await step('the chosen drawing is remembered', async () => {
+    const saved = () => session.ticks.store.get('style', 'cards');
+    await receive({ type: 'style', style: 'flowchart' }); assert.equal(saved(), 'flowchart');
+    await receive({ type: 'style', style: 'nonsense' }); assert.equal(saved(), 'flowchart');
+    await receive({ type: 'style', style: 'cards' });
+  });
   await step('own colors are saved, and nonsense is left out', async () => {
     const config = () => vscode.workspace.getConfiguration('codeFlow').get('colors');
     await receive({ type: 'colors', colors: { dark: { ground: '#101010', ink: 'url(x)', nothing: '#111111' }, light: 5 } });

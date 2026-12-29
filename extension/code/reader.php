@@ -162,6 +162,9 @@ final class StepCollector extends NodeVisitorAbstract
     /** @var list<array> */
     public array $steps = [];
 
+    /** @var list<int> where in the file each step stands */
+    public array $places = [];
+
     /** @var array<string, array|null> */
     private array $variables = [];
 
@@ -218,30 +221,36 @@ final class StepCollector extends NodeVisitorAbstract
         if ($node instanceof Expr\Assign && $node->var instanceof Expr\Variable && is_string($node->var->name)) {
             $this->variables[$node->var->name] = Values::describe($node->expr, $this->variables);
         } elseif ($node instanceof Expr\Include_ && ($file = Values::path($node->expr))) {
-            $this->steps[] = ['include', $file, $node->getStartLine()];
+            $this->add($node, ['include', $file, $node->getStartLine()]);
         } elseif ($node instanceof Expr\New_ && $node->class instanceof Node\Name) {
-            $this->steps[] = ['new', $node->class->toString(), $node->getStartLine()];
+            $this->add($node, ['new', $node->class->toString(), $node->getStartLine()]);
         } elseif ($node instanceof Expr\FuncCall && ($name = Values::name($node->name))) {
             if (in_array($name, ['dispatch', 'dispatch_sync', 'event', 'broadcast'], true)) {
                 $this->send($node);
             } else {
-                $this->steps[] = ['func', $name, $node->getStartLine()];
+                $this->add($node, ['func', $name, $node->getStartLine()]);
             }
         } elseif ($node instanceof Expr\StaticCall && ($class = Values::name($node->class)) && ($name = Values::name($node->name))) {
             if (in_array($name, ['dispatch', 'dispatchSync', 'dispatchNow', 'dispatchAfterResponse', 'chain', 'batch'], true) && in_array($class, ['Illuminate\Support\Facades\Bus', 'Illuminate\Support\Facades\Event'], true)) {
                 $this->send($node);
             }
-            $this->steps[] = ['static', $class, $name, $node->name->getStartLine(), $this->quiet > 0, $this->afterCommit > 0];
+            $this->add($node->name, ['static', $class, $name, $node->name->getStartLine(), $this->quiet > 0, $this->afterCommit > 0]);
         } elseif (($node instanceof Expr\MethodCall || $node instanceof Expr\NullsafeMethodCall) && ($name = Values::name($node->name))) {
             if (in_array($name, ['dispatch', 'dispatchSync', 'dispatchNow'], true)) {
                 $this->send($node);
             }
-            $this->steps[] = ['call', Values::describe($node->var, $this->variables), $name, $node->name->getStartLine(), $this->quiet > 0];
+            $this->add($node->name, ['call', Values::describe($node->var, $this->variables), $name, $node->name->getStartLine(), $this->quiet > 0]);
         }
 
         $this->count($node, -1);
 
         return null;
+    }
+
+    private function add(Node $at, array $step): void
+    {
+        $this->steps[] = $step;
+        $this->places[] = $at->getStartFilePos();
     }
 
     /** Jobs and events that are handed over: dispatch(new X), Bus::chain([new X, new Y]). */
@@ -250,10 +259,131 @@ final class StepCollector extends NodeVisitorAbstract
         $first = Values::argument($call, 0);
         foreach ($first instanceof Expr\Array_ ? array_map(static fn ($item) => $item?->value, $first->items) : [$first] as $sent) {
             if ($what = Values::describe($sent, $this->variables)) {
-                $this->steps[] = ['send', $what, $call->getStartLine(), $this->afterCommit > 0];
+                $this->add($call, ['send', $what, $call->getStartLine(), $this->afterCommit > 0]);
             }
         }
     }
+}
+
+/**
+ * The decisions of a method, in the order of the code. Calls are not repeated here: they are found by their
+ * place. All numbers are places in the file, because a whole decision can stand on one line.
+ *   ["do", first, last]  ["return", text, first, last]  ["throw", text, first, last]
+ *   ["if", text, first, end of the condition, yes, no]  ["loop", text, first, end of the head, inside]
+ */
+final class Outline
+{
+    /** Functions that run what they are given at once, so that it reads as if it stood there itself. */
+    private const RUNS = ['transaction', 'withoutEvents', 'tap', 'rescue', 'retry', 'block', 'withoutOverlapping'];
+
+    private const LONGEST = 160;
+
+    public function __construct(private readonly string $code)
+    {
+    }
+
+    /** @param array<Node\Stmt> $statements */
+    public function of(array $statements): array
+    {
+        $found = [];
+        foreach ($statements as $statement) {
+            foreach ($this->one($statement) as $item) {
+                if ($item[0] === 'do' && $found && end($found)[0] === 'do') {
+                    $found[count($found) - 1][2] = $item[2];
+                } else {
+                    $found[] = $item;
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    private function one(Node $node): array
+    {
+        $range = [$node->getStartFilePos(), $node->getEndFilePos()];
+
+        switch (true) {
+            case $node instanceof Stmt\If_:
+                $else = $node->else ? $this->of($node->else->stmts) : [];
+                foreach (array_reverse($node->elseifs) as $next) {
+                    $else = [['if', $this->text($next->cond), $next->getStartFilePos(), $next->cond->getEndFilePos(), $this->of($next->stmts), $else]];
+                }
+
+                return [['if', $this->text($node->cond), $range[0], $node->cond->getEndFilePos(), $this->of($node->stmts), $else]];
+            case $node instanceof Stmt\Foreach_:
+                return [['loop', $this->text($node->expr), $range[0], $node->expr->getEndFilePos(), $this->of($node->stmts)]];
+            case $node instanceof Stmt\While_ || $node instanceof Stmt\Do_:
+                return [['loop', $this->text($node->cond), $node->cond->getStartFilePos(), $node->cond->getEndFilePos(), $this->of($node->stmts)]];
+            case $node instanceof Stmt\For_:
+                return [['loop', $node->cond ? $this->text($node->cond[0]) : '', $range[0], $node->cond ? $node->cond[0]->getEndFilePos() : $range[0], $this->of($node->stmts)]];
+            case $node instanceof Stmt\Switch_:
+                $rest = [];
+                foreach (array_reverse($node->cases) as $case) {
+                    $inside = $this->of($case->stmts);
+                    $rest = $case->cond ? [['if', $this->text($node->cond) . ' is ' . $this->text($case->cond), $case->getStartFilePos(), $case->cond->getEndFilePos(), $inside, $rest]] : $inside;
+                }
+
+                return $rest;
+            case $node instanceof Stmt\TryCatch:
+                $found = $this->of($node->stmts);
+                foreach ($node->catches as $catch) {
+                    $found[] = ['if', 'fails with ' . implode(' or ', array_map(static fn (Node\Name $type) => $type->getLast(), $catch->types)), $catch->getStartFilePos(), $catch->getStartFilePos(), $this->of($catch->stmts), []];
+                }
+
+                return [...$found, ...($node->finally ? $this->of($node->finally->stmts) : [])];
+            case $node instanceof Stmt\Return_:
+                $inside = $node->expr ? $this->inside($node->expr) : null;
+
+                return $inside ? [...$inside, ['do', ...$range]] : [['return', $node->expr ? $this->text($node->expr) : '', ...$range]];
+            case $node instanceof Stmt\Expression && $node->expr instanceof Expr\Throw_:
+                return [['throw', $this->text($node->expr->expr), ...$range]];
+            case $node instanceof Stmt\Expression:
+                return [...($this->inside($node->expr) ?? []), ['do', ...$range]];
+            case $node instanceof Stmt\Block:
+                return $this->of($node->stmts);
+            case $node instanceof Stmt\ClassLike || $node instanceof Stmt\Function_ || $node instanceof Stmt\Nop:
+                return [];
+        }
+
+        return [['do', ...$range]];
+    }
+
+    /** What stands in a function that is run at once: DB::transaction(function () { ... }). */
+    private function inside(Expr $expr): ?array
+    {
+        while ($expr instanceof Expr\Assign) {
+            $expr = $expr->expr;
+        }
+        if (!$expr instanceof Expr\CallLike || !isset($expr->name) || !in_array(Values::name($expr->name), self::RUNS, true)) {
+            return null;
+        }
+        foreach ($expr->getRawArgs() as $argument) {
+            if ($argument instanceof Node\Arg && $argument->value instanceof Expr\Closure) {
+                return $this->of($argument->value->stmts);
+            }
+        }
+
+        return null;
+    }
+
+    private function text(Node $node): string
+    {
+        $text = trim((string) preg_replace('/\s+/', ' ', substr($this->code, $node->getStartFilePos(), $node->getEndFilePos() - $node->getStartFilePos() + 1)));
+
+        return length_of($text) > self::LONGEST ? shorten_to($text, self::LONGEST) . ' …' : $text;
+    }
+}
+
+/** php -n has no mbstring: these two count letters and not bytes. */
+function length_of(string $text): int
+{
+    return preg_match_all('/./us', $text) ?: strlen($text);
+}
+
+function shorten_to(string $text, int $length): string
+{
+    return preg_match('/^.{0,' . $length . '}/us', $text, $found) ? $found[0] : substr($text, 0, $length);
 }
 
 /** Reads the routes of a file, with the prefix and controller of the groups around them. */
@@ -407,6 +537,8 @@ final class FileReader
 
     private NameResolver $names;
 
+    private Outline $outline;
+
     public function __construct()
     {
         $this->parser = (new \PhpParser\ParserFactory())->createForNewestSupportedVersion();
@@ -416,6 +548,7 @@ final class FileReader
     public function read(string $code): array
     {
         $this->names = new NameResolver();
+        $this->outline = new Outline($code);
         $traverser = new NodeTraverser($this->names);
         $statements = $traverser->traverse($this->parser->parse($code) ?? []);
 
@@ -464,7 +597,7 @@ final class FileReader
         $collector = new StepCollector([]);
         (new NodeTraverser($collector))->traverse($inside);
 
-        return $collector->steps ? ['name' => '(script)', 'line' => 1, 'end' => substr_count(rtrim($code), "\n") + 1, 'takes' => [], 'returns' => null, 'relation' => null, 'steps' => $collector->steps] : null;
+        return $collector->steps ? ['name' => '(script)', 'line' => 1, 'end' => substr_count(rtrim($code), "\n") + 1, 'takes' => [], 'returns' => null, 'relation' => null, 'steps' => $collector->steps, 'places' => $collector->places, 'outline' => $this->outline->of($inside)] : null;
     }
 
     private function classFacts(Stmt\ClassLike $class, array &$facts): array
@@ -563,7 +696,8 @@ final class FileReader
             'takes' => array_values(array_filter(array_map(static fn (Node\Param $parameter) => Values::type($parameter->type), $method->params))),
             'returns' => $list ? ['list', $list] : ($returns ? ['class', $returns] : $value ?? null),
             'relation' => $relation,
-            'steps' => $collector->steps,
+            'steps' => $collector->steps, 'places' => $collector->places,
+            'outline' => $collector->steps ? $this->outline->of($method->stmts ?? []) : [],
         ];
     }
 
@@ -630,5 +764,7 @@ while (($line = fgets(STDIN)) !== false) {
     } catch (\Throwable $error) {
         $answer = ['key' => $file['key'], 'error' => $error->getMessage()];
     }
-    fwrite(STDOUT, json_encode($answer, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES) . "\n");
+    // A long chain of elseif is nested deeply, so the usual limit of 512 is too low.
+    $line = json_encode($answer, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES, 100000);
+    fwrite(STDOUT, ($line === false ? json_encode(['key' => $file['key'], 'error' => json_last_error_msg()]) : $line) . "\n");
 }

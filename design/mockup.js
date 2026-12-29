@@ -1,7 +1,7 @@
 // The design page. Every style in `styles` draws the same flow and only reports clicks,
 // so the popup, the ticks and the notes exist once. All text goes in as text, never as HTML.
 {
-  const { $, el, svg, TYPES, tone, icon, check, rows, change, dot, numbers, place, wire, lightUp, drawCards, viewport } = window.codeFlowDraw;
+  const { $, el, svg, TYPES, tone, icon, check, rows, change, dot, numbers, place, wire, lightUp, drawCards, drawChart, drawSequence, viewport } = window.codeFlowDraw;
 
   // ---------- what is known about a card ----------
   const examples = window.codeFlowExamples;
@@ -104,47 +104,9 @@
       badge: (id) => el('span', { class: `tick ${view.ticks.has(id) ? 'on' : ''}`, title: view.ticks.has(id) ? 'Reviewed' : 'Not reviewed yet' }, check()),
     }) },
 
-    flowchart: { name: 'Flowchart', draw(world) {
-      const box = el('div', { class: 'chart' });
-      flow.chart.forEach((step, index) => {
-        if (index) box.append(el('div', { class: 'down' }, flow.chart[index - 1].ask && el('b', {}, 'no')));
-        const click = step.card ? { onclick: () => showCard(step.card) } : { disabled: true, style: 'opacity: 1' };
-        const row = `grid-row: ${index * 2 + 1}`;
-        if (step.ask) {
-          box.append(
-            el('button', { class: 'ask', style: `grid-column: 1; ${row}`, ...click }, svg('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none' }, svg('polygon', { points: '6,1 94,1 99.500,50 94,99 6,99 0.500,50' })), el('span', {}, step.ask)),
-            el('div', { class: 'right', style: `grid-column: 2; ${row}` }, el('b', {}, 'yes')),
-            el('div', { class: `leave ${step.bad ? 'bad' : ''}`, style: `grid-column: 3; ${row}` }, step.yes));
-        } else if (step.start || step.end) box.append(el('button', { class: 'step edge', ...click, style: `grid-column: 1; ${row}; opacity: 1` }, step.start ?? step.end));
-        else {
-          const card = flow.cards[step.card];
-          box.append(el('button', { class: 'step', ...click, style: `${tone(card.type)}; grid-column: 1; ${row}` }, dot(card), el('span', { class: 'name' }, card.name), el('span', { class: 'method' }, card.label ? `${card.label}: ${card.method}` : card.method)));
-        }
-      });
-      world.append(box);
-      Object.assign(world.style, { width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px` });
-    } },
+    flowchart: { name: 'Flowchart', draw: (world) => drawChart(world, flow, { card: showCard }) },
 
-    sequence: { name: 'Sequence', draw(world) {
-      const { who, calls } = flow.sequence, head = 96, line = 46, height = head + calls.length * line + 30;
-      const probe = el('div', { class: 'actor' }, ...who.map((id) => el('span', { class: 'name' }, flow.cards[id].name)));
-      world.append(probe);
-      const wide = Math.max(150, probe.offsetWidth + 14), step = wide + 18;
-      probe.remove();
-      const centre = (id) => who.indexOf(id) * step + wide / 2;
-      const box = el('div', { class: 'sequence', style: `width: ${who.length * step - (step - wide)}px; height: ${height}px` });
-      for (const id of who) {
-        const card = flow.cards[id];
-        box.append(el('div', { class: 'life', style: `left: ${centre(id)}px; top: 70px; height: ${height - 70}px` }),
-          el('button', { class: 'actor', style: `${tone(card.type)}; left: ${centre(id) - wide / 2}px; width: ${wide}px`, onclick: () => showCard(id) }, el('span', { class: 'kind' }, dot(card), TYPES[card.type][0]), el('span', { class: 'name' }, card.name)));
-      }
-      calls.forEach(([from, to, text, kind = ''], index) => {
-        const a = centre(from), b = centre(to);
-        box.append(el('button', { class: `call ${kind} ${b > a ? 'ltr' : 'rtl'}`, style: `left: ${Math.min(a, b)}px; width: ${Math.abs(a - b)}px; top: ${head + index * line}px`, onclick: () => showCard(kind === 'back' ? from : to) }, text));
-      });
-      world.append(box);
-      Object.assign(world.style, { width: `${box.offsetWidth}px`, height: `${height}px` });
-    } },
+    sequence: { name: 'Sequence', draw: (world) => drawSequence(world, flow, { card: showCard }) },
 
     map: { name: 'Map', draw(world) {
       const { folders, columns, middle, links } = flow.map, lines = svg('svg', { width: 1, height: 1 });

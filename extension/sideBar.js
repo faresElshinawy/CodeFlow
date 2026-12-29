@@ -118,7 +118,7 @@ class SideBar {
   menuOf(id) { return this.all.map((section) => section.items.get(id)?.menu).find(Boolean); }
 
   /** Marks what the diagram shows. */
-  select(id) { this.sections.list.select(id); }
+  select(id) { this.sections.list.select(id); if (id === 'files') this.sections.files.select(id); }
 
   dispose() { for (const section of this.all) section.dispose(); }
 }

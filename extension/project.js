@@ -115,7 +115,8 @@ async function openProject(context, folder, sideBar) {
   };
 
   const receive = async (message) => {
-    if (message.type === 'ready') { project.sendColors(); project.panelReady(); return session.refresh(0); }
+    if (message.type === 'style') return ['cards', 'flowchart', 'sequence'].includes(message.style) ? store.update('style', message.style) : undefined;
+    if (message.type === 'ready') { project.panel?.webview.postMessage({ type: 'style', style: store.get('style', 'cards') }); project.sendColors(); project.panelReady(); return session.refresh(0); }
     if (message.type === 'colors') return vscode.workspace.getConfiguration('codeFlow').update('colors', cleanColors(message.colors), vscode.ConfigurationTarget.Global);
     if (message.type === 'picked') return sideBar.select(message.id);
     if (message.type === 'showList') return vscode.commands.executeCommand('codeFlow.list.focus');

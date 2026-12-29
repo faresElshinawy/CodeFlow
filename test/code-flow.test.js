@@ -585,3 +585,83 @@ test('a folder without Git can be drawn, and says why there are no changes', asy
   one.answer({ type: 'explore', id: 'folder .' });
   assert.equal(sent.at(-1).flow.title, 'The whole project');
 });
+
+// ---------- drawing styles ----------
+const DECISIONS = {
+  'app/Web/Pay.php': `<?php
+namespace App\\Web;
+use App\\Pay\\{Bank, Mail, Log};
+class Pay {
+    public function __construct(private Bank $bank, private Mail $mail, private Log $log) {}
+    public function run($order, array $lines) {
+        $done = \\DB::transaction(function () use ($order) {
+            if ($order->paid) {
+                return $order;
+            }
+            if ($order->total > 100) { $this->bank->check($order); } else { $this->bank->skip(); }
+            $this->bank->charge($order);
+            return $order;
+        });
+        foreach ($lines as $line) { if ($line->gift) { $this->mail->wrap($line); } }
+        if ($order->quiet) { $x = 1; }
+        try { $this->mail->send($order); } catch (\\RuntimeException $problem) { throw new \\LogicException('No mail'); }
+        return $done;
+    }
+}`,
+  'app/Pay/Bank.php': '<?php\nnamespace App\\Pay;\nclass Bank { public function check($o) {} public function skip() {} public function charge($o) {} }',
+  'app/Pay/Mail.php': '<?php\nnamespace App\\Pay;\nclass Mail { public function wrap($l) {} public function send($o) {} }',
+  'app/Pay/Log.php': '<?php\nnamespace App\\Pay;\nclass Log {}',
+};
+
+test('the flowchart shows the decisions in the order of the code', async () => {
+  const { explorer } = await project(DECISIONS), flow = explorer.build('method app\\web\\pay::run'), name = (id) => flow.cards[id].method;
+  const plain = flow.chart.map((step) => step.card && !step.ask ? name(step.card) : step.ask ? [step.ask, ...step.rows.map((row) => row.card ? name(row.card) : row.text ?? row.leave), step.yes ?? '...'] : step.loop ? ['each', step.loop, ...step.rows.map((row) => row.card ? name(row.card) : row.text)] : step.start ?? step.end);
+  assert.deepEqual(plain, [
+    'Pay.run()', 'run()',
+    ['$order->paid', 'returns $order'],
+    ['$order->total > 100', 'check()', '...'], 'skip()', 'charge()',
+    ['each', 'for each of $lines', 'if $line->gift', 'wrap()'],
+    'send()', ['fails with RuntimeException', "throws \\LogicException('No mail')"],
+    'returns $done',
+  ]);
+});
+
+test('the sequence shows who calls whom, once in a row and in order', async () => {
+  const { explorer } = await project(DECISIONS), { sequence, cards } = explorer.build('method app\\web\\pay::run');
+  assert.deepEqual(sequence.who.map((id) => cards[id].name), ['Pay', 'Bank', 'Mail']);
+  assert.deepEqual(sequence.calls.map(([from, to, text]) => `${cards[from].name} ${cards[to].name} ${text}`), ['Pay Bank check()', 'Pay Bank skip()', 'Pay Bank charge()', 'Pay Mail wrap()', 'Pay Mail send()']);
+});
+
+test('the sequence of a route ends with its response, and shows the save and the job', async () => {
+  const { sequence, cards } = (await result).flow('Cancel order'), calls = sequence.calls.map(([from, to, text, kind]) => `${cards[from].name} ${cards[to].name} ${text} ${kind}`.trim());
+  assert.equal(calls[0], 'api.php:6 CancelOrder rules()');
+  assert.equal(calls.at(-1), 'OrderController api.php:6 response back');
+  for (const one of ['OrderService Order update()', 'OrderService RefundPayment after commit queued']) assert.ok(calls.includes(one), `${one} in ${calls}`);
+});
+
+test('every step of the styles has a card, in every project', async () => {
+  for (const files of [before, modules, plain, DECISIONS]) {
+    const { model } = await project(files), builder = new FlowBuilder(model);
+    for (const feature of model.features.values()) {
+      const { chart, sequence, cards } = builder.build(feature);
+      if (!feature.key) continue;
+      for (const step of chart) for (const one of [step, ...(step.rows ?? [])]) if (one.card) assert.ok(cards[one.card], one.card);
+      for (const [from, to, , , open] of sequence.calls) assert.ok(sequence.who.includes(from) && sequence.who.includes(to) && cards[open]);
+      assert.ok(chart[0].start && chart.at(-1).end);
+    }
+  }
+});
+
+test('a very long chain of elseif can be read', async () => {
+  const chain = Array.from({ length: 700 }, (_, index) => `if ($x === ${index}) { a(); }`).join(' else');
+  const { world, explorer } = await project({ 'long.php': `<?php\nfunction a() {}\nfunction long($x) { ${chain} }\n` });
+  assert.equal(world.now.get('long.php').broken, undefined);
+  assert.ok(explorer.build('method functions in long.php::long').chart.length);
+});
+
+test('the map holds the changed files, and opens large folders by itself', async () => {
+  const { model } = await result, one = new Explorer(model, new FlowBuilder(model)), map = one.build('changed .');
+  assert.equal(map.title, 'Map of all changes');
+  const names = map.columns.flat().filter((id) => map.cards[id]).map((id) => map.cards[id].name).sort();
+  assert.deepEqual(names, ['Names with spaces', 'Services']); // the deleted file is only in the list
+});

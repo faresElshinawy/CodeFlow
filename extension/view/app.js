@@ -1,11 +1,11 @@
 // The screen of the extension. It asks for everything by id. The extension looks an id up in what it has read, so an
 // id can never lead to another file.
 {
-  const { $, el, icon, check, rows, stateDot, numbers, change, changesOf, painter, drawCards, viewport } = window.codeFlowDraw;
+  const { $, el, icon, check, rows, stateDot, numbers, change, changesOf, painter, drawCards, drawChart, drawSequence, viewport } = window.codeFlowDraw;
   const vscode = acquireVsCodeApi();
   const view = { review: { methods: new Set(), open: [], features: new Set(), notes: [] }, writing: null, version: 0, list: null, pick: null, flow: null, open: new Set(), popup: null, ...vscode.getState() };
   view.open = new Set(); view.past = [];
-  const isPlace = (id) => /^(folder|files|file|method) /.test(id ?? '');
+  const isPlace = (id) => /^(folder|files|file|method|changed) /.test(id ?? '');
   const ask = (message) => vscode.postMessage(message);
   const remember = () => vscode.setState({ pick: view.pick });
   /** Tells a screen reader what happened, without moving the focus. */
@@ -23,7 +23,7 @@
       el('div', { class: 'progress' }, el('span', { class: 'track' }, el('span', { class: 'done', id: 'done' })), el('span', { id: 'summary' })), el('button', { id: 'colors', onclick: () => showColors() }, 'Colors'), el('button', { id: 'refresh', onclick: () => ask({ type: 'refresh' }) }, 'Refresh')),
     el('p', { class: 'message', id: 'message', role: 'status', hidden: true }),
     el('main', {},
-      el('section', {}, el('div', { class: 'title' }, el('div', { class: 'names' }, el('button', { id: 'back', hidden: true, onclick: () => { const id = view.past.pop(); if (id) pick(id, true); } }, '← Back'), el('h2', { id: 'title', tabindex: -1 }), el('button', { id: 'up', hidden: true, onclick: () => pick(view.flow.up) }, 'Folder above'), el('label', { id: 'names', hidden: true }, el('input', { type: 'checkbox', id: 'byName', onchange: (event) => { view.names = event.target.checked; request(view.pick); } }), 'Also show files that only name each other')), el('p', { id: 'route' }), el('p', { id: 'note', hidden: true }), el('div', { id: 'changes', hidden: true, role: 'group', 'aria-label': 'What changed here' })),
+      el('section', {}, el('div', { class: 'title' }, el('div', { class: 'names' }, el('div', { class: 'styles', id: 'styles', role: 'group', 'aria-label': 'Drawing', hidden: true }), el('button', { id: 'back', hidden: true, onclick: () => { const id = view.past.pop(); if (id) pick(id, true); } }, '← Back'), el('h2', { id: 'title', tabindex: -1 }), el('button', { id: 'up', hidden: true, onclick: () => pick(view.flow.up) }, 'Folder above'), el('label', { id: 'names', hidden: true }, el('input', { type: 'checkbox', id: 'byName', onchange: (event) => { view.names = event.target.checked; request(view.pick); } }), 'Also show files that only name each other')), el('p', { id: 'route' }), el('p', { id: 'note', hidden: true }), el('div', { id: 'changes', hidden: true, role: 'group', 'aria-label': 'What changed here' })),
         el('div', { id: 'stage', tabindex: 0, role: 'group', 'aria-label': 'Diagram. Tab goes through its cards and arrows. The arrow keys move it, plus and minus zoom, 0 shows everything.' }, el('div', { id: 'world' })), el('div', { id: 'page', hidden: true }),
         el('footer', {}, el('span', { class: 'key new' }, 'New'), el('span', { class: 'key changed' }, 'Changed'), el('span', { class: 'key deleted' }, 'Deleted'), el('span', {}, 'No dot: not changed'), el('span', { class: 'grow' }), el('span', { class: 'hint' }, 'N and P: next and previous change. Tab: next card. Arrow keys: move. + and −: zoom. 0: fit.'),
           el('span', { class: 'zoom' }, el('button', { id: 'out', 'aria-label': 'Zoom out' }, '−'), el('button', { id: 'fit' }, 'Fit'), el('button', { id: 'in', 'aria-label': 'Zoom in' }, '+'))))),
@@ -109,7 +109,7 @@
   /** Shows a change, and marks it in the diagram behind the popup. */
   const visit = (id) => {
     view.at = id;
-    if (!world.querySelector(`[data-row="${CSS.escape(id)}"], [data-id="${CSS.escape(id)}"]`)) {
+    if (styleNow() === 'cards' && !world.querySelector(`[data-row="${CSS.escape(id)}"], [data-id="${CSS.escape(id)}"]`)) {
       const owner = view.flow.columns.flat().find((one) => [...(view.flow.cards[one]?.folds ?? []), ...(view.flow.cards[one]?.deep ?? [])].includes(id));
       view.open.add(`${owner} changes`); drawFlow(true);
     } else markPlace();
@@ -223,7 +223,21 @@
       view.list.otherFiles.length > 0 && el('h3', {}, 'Files'), el('ul', {}, ...view.list.otherFiles.map((id) => fileButton(view.list.files[id])))],
   };
 
+  // ---------- drawing styles ----------
+  const STYLES = { cards: 'Cards', flowchart: 'Flowchart', sequence: 'Sequence' }, MAP = 'changed .';
+  const isMap = () => /^changed /.test(view.pick ?? '');
+  /** The style that is drawn now: only a feature or a method has more than one. */
+  const styleNow = () => (view.flow?.chart && STYLES[view.style] ? view.style : 'cards');
+  const styleMenu = (flow) => {
+    const files = view.pick === 'files' || isMap(), button = (on, label, onclick, title) => el('button', { 'aria-pressed': String(on), onclick, title }, label);
+    $('#styles').hidden = !files && !flow?.chart;
+    if ($('#styles').hidden) return;
+    $('#styles').replaceChildren(...(files ? [button(!isMap(), 'List', () => pick('files')), button(isMap(), 'Map', () => pick(MAP), 'The changed files by folder, and how they use each other')]
+      : Object.entries(STYLES).map(([name, label]) => button(styleNow() === name, label, () => { view.style = name; ask({ type: 'style', style: name }); drawFlow(true); $('#styles [aria-pressed=true]').focus(); }, { cards: 'How the parts are connected', flowchart: 'What happens, with the decisions', sequence: 'Who calls whom, in order' }[name]))));
+  };
+
   const titleRow = (flow) => {
+    styleMenu(flow);
     $('#back').hidden = !view.past.length;
     $('#up').hidden = !flow?.up;
     $('#names').hidden = !flow?.canName; $('#byName').checked = Boolean(view.names);
@@ -259,11 +273,12 @@
     $('#title').textContent = view.flow.title; $('#route').textContent = view.flow.route;
     mode(false); titleRow(view.flow);
     world.replaceChildren(); world.className = '';
-    drawCards(world, view.flow, {
+    const style = styleNow(), on = {
       open: view.open, link: showLink, context,
       badge: (id) => { const card = view.flow.cards[id], on = card.whole ? fileDone(card.fileId) : view.review.methods.has(card.key); return (card.key || card.fileId >= 0) && el('span', { class: `tick ${on ? 'on' : ''}`, title: on ? 'Reviewed' : 'Not reviewed yet' }, check()); }, card: (id) => showCard(id, view.flow.cards[id]),
       fold: (name) => { view.open.has(name) ? view.open.delete(name) : view.open.add(name); drawFlow(true); },
-    });
+    };
+    ({ cards: drawCards, flowchart: drawChart, sequence: drawSequence })[style](world, view.flow, on);
     changesBar(); markPlace();
     refit ? fit() : look();
     if (kept) keepFocus(kept); else arrived();
@@ -341,6 +356,7 @@
       if (id && popup.open) flow.cards[id] ? showCard(id, flow.cards[id]) : popup.close();
     },
     compare: ({ compare }) => showCompare(compare),
+    style: ({ style }) => { view.style = style; if (view.flow && !(view.pick in pages)) drawFlow(true); },
     colors: ({ colors }) => { view.colors = colors; applyColors(); },
     card: ({ id, card }) => showCard(id, card),
     file: ({ id, file }) => showFile(id, file),

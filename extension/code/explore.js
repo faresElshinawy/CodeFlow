@@ -6,6 +6,7 @@ const { shortName } = require('./features');
 const { callName, SCRIPT } = require('./linker');
 
 const MANY_FILES = 15; // from here on, a folder shows its subfolders as blocks
+const MOST_ON_MAP = 16;
 const MANY_LOOSE = 6; // more files than this beside the blocks get a block of their own
 const MAX_CARDS = 28, MAX_SIDE = 7, MAX_ROWS = 30, MAX_LINES = 40, MAX_IN_COLUMN = 7, MAX_LINKS = 32;
 const LOOSE = 'loose files';
@@ -139,10 +140,10 @@ class Explorer {
   }
 
   build(id, names = false) {
-    const [, kind, name] = /^(folder|files|file|method) (.+)$/.exec(id) ?? [];
+    const [, kind, name] = /^(folder|files|file|method|changed) (.+)$/.exec(id) ?? [];
     if (kind === 'method') return this.method(id, name);
     if (kind === 'file') return this.linker.files.has(name) ? this.file(id, name) : null;
-    return kind ? this.folder(id, name, names, kind === 'files') : null;
+    return kind ? this.folder(id, name, names, kind === 'files', kind === 'changed') : null;
   }
 
   method(id, key) {
@@ -194,16 +195,19 @@ class Explorer {
     (cards[id].groups ??= []).push({ name, ids: shown.map((file) => `row ${file}`), closed, opened: files.length > shown.length ? `Hide (the first ${shown.length} are shown)` : 'Hide' });
   }
 
-  folder(id, folder, names, direct = false) {
-    const files = [...this.linker.files.keys()].filter((file) => (direct ? folderOf(file) === folder : isIn(file, folder)));
+  /** @param changed only the changed files: a map of the changes */
+  folder(id, folder, names, direct = false, changed = false) {
+    const own = changed && new Set(this.model.files.map((file) => file.path));
+    const files = [...this.linker.files.keys()].filter((file) => (!own || own.has(file)) && (direct ? folderOf(file) === folder : isIn(file, folder)));
     if (!files.length) return null;
     // Files of a subfolder stand together in one block, unless the folder is small.
     const start = folder === ROOT ? '' : `${folder}/`, inside = (file) => { const rest = file.slice(start.length); return rest.includes('/') ? start + rest.split('/')[0] : null; };
-    const blocks = !direct && files.length > MANY_FILES && files.some(inside), loose = blocks && files.filter((file) => !inside(file)).length > MANY_LOOSE;
-    const node = (file) => (blocks && inside(file)) || (loose ? LOOSE : file);
+    const blocks = !direct && files.length > MANY_FILES && files.some(inside), loose = blocks && !changed && files.filter((file) => !inside(file)).length > MANY_LOOSE;
+    const opened = changed ? this.opened(files, start) : null;
+    const node = (file) => (opened ? opened(file) : (blocks && inside(file)) || (loose ? LOOSE : file));
     const nodes = new Map();
     for (const file of files) nodes.set(node(file), [...(nodes.get(node(file)) ?? []), file]);
-    if (nodes.size === 1 && !nodes.has(files[0]) && !loose) return this.folder(id, [...nodes.keys()][0], names); // only one subfolder: go straight in
+    if (nodes.size === 1 && !nodes.has(files[0]) && !loose) return this.folder(id, [...nodes.keys()][0], names, direct, changed); // only one subfolder: go straight in
 
     const joined = new Map(), outside = new Map([...nodes.keys()].map((name) => [name, { users: new Map(), uses: new Map() }]));
     const known = new Set(files);
@@ -221,12 +225,13 @@ class Explorer {
 
     const weight = new Map([...nodes.keys()].map((name) => [name, 0]));
     for (const link of joined.values()) for (const name of [link.from, link.to]) weight.set(name, weight.get(name) + 1);
-    const changed = (name) => nodes.get(name).some((file) => this.model.files.some((one) => one.path === file));
-    const all = [...nodes.keys()].sort((a, b) => changed(b) - changed(a) || (nodes.get(b).length > 1) - (nodes.get(a).length > 1) || weight.get(b) - weight.get(a)), shown = all.slice(0, MAX_CARDS);
+    const touched = (name) => nodes.get(name).some((file) => this.model.files.some((one) => one.path === file));
+    const all = [...nodes.keys()].sort((a, b) => touched(b) - touched(a) || (nodes.get(b).length > 1) - (nodes.get(a).length > 1) || weight.get(b) - weight.get(a)), shown = all.slice(0, MAX_CARDS);
 
     const cards = {};
     for (const name of shown) {
       cards[name] = known.has(name) ? this.card(name) : this.block(name === LOOSE ? folder : name, nodes.get(name), name === LOOSE);
+      if (changed && !known.has(name)) Object.assign(cards[name], { flow: `changed ${name}`, label: folderOf(name) === ROOT ? 'Folder' : folderOf(name), method: `${nodes.get(name).length} changed ${nodes.get(name).length === 1 ? 'file' : 'files'}` });
       const { users, uses } = outside.get(name);
       if (users.size) this.group(cards, name, 'users', [...users.keys()], `Used by ${users.size} outside`);
       if (uses.size) this.group(cards, name, 'uses', [...uses.keys()], `Uses ${uses.size} outside`);
@@ -241,8 +246,8 @@ class Explorer {
     const drawn = layout(shown, strongest);
     const rest = all.length - shown.length;
     return {
-      id: `${direct ? 'files' : 'folder'} ${folder}`, title: folder === ROOT ? 'The whole project' : folder.split('/').at(-1), route: `${folder === ROOT ? 'Project folder' : folder}, ${files.length} ${files.length === 1 ? 'file' : 'files'}${direct ? ' directly in it' : ''}`,
-      up: direct ? `folder ${folder}` : folder !== ROOT ? `folder ${folderOf(folder)}` : null,
+      id: `${changed ? 'changed' : direct ? 'files' : 'folder'} ${folder}`, title: changed && folder === ROOT ? 'Map of all changes' : folder === ROOT ? 'The whole project' : folder.split('/').at(-1), route: `${folder === ROOT ? 'Project folder' : folder}, ${files.length} ${changed ? 'changed PHP ' : ''}${files.length === 1 ? 'file' : 'files'}${direct ? ' directly in it' : ''}`,
+      up: direct ? `folder ${folder}` : folder !== ROOT ? `${changed ? 'changed' : 'folder'} ${folderOf(folder)}` : null,
       names, canName: true, labels: true, cards, columns: drawn.columns, middle: drawn.middle,
       note: [
         rest > 0 && `${shown.length} of ${all.length} are drawn: first the changed ones and the folders, then those with the most links. "Draw a folder or file" finds the others.`,
@@ -250,6 +255,22 @@ class Explorer {
       ].filter(Boolean).join(' ') || null,
       links: drawn.links.map(({ from, to, kinds, at, total, bends }) => ({ from, to, bends, at, kind: [...kinds].join(', '), label: total > 1 ? String(total) : null })),
     };
+  }
+
+  /** For the map of changes: opens the largest folder again and again, until there is something to see. */
+  opened(files, start) {
+    const open = new Set([start]);
+    const node = (file) => { let base = start; for (const one of open) if (one.length > base.length && file.startsWith(one)) base = one; const rest = file.slice(base.length); return rest.includes('/') ? base + rest.split('/')[0] : file; };
+    for (let round = 0; round < 12; round++) {
+      const groups = new Map();
+      for (const file of files) groups.set(node(file), [...(groups.get(node(file)) ?? []), file]);
+      const [name, inside] = [...groups].filter(([name, all]) => all[0] !== name).sort((a, b) => b[1].length - a[1].length)[0] ?? [];
+      if (!name || inside.length < 3) break;
+      const parts = new Set(inside.map((file) => { const rest = file.slice(name.length + 1); return rest.includes('/') ? rest.split('/')[0] : rest; }));
+      if (groups.size - 1 + parts.size > MOST_ON_MAP) break;
+      open.add(`${name}/`);
+    }
+    return node;
   }
 
   block(folder, files, loose) {
