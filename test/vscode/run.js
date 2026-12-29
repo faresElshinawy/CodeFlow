@@ -1,0 +1,20 @@
+// Starts a separate VS Code with an empty profile on the invented shop, and runs suite.js inside it.
+// node test/vscode/run.js "<path to Code.exe>"
+const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync, spawnSync } = require('child_process');
+const { before, after } = require('../shop');
+
+const base = fs.mkdtempSync(path.join(os.tmpdir(), 'code flow ')), root = path.join(base, 'my shop'); // with spaces on purpose
+const write = (files) => { for (const [name, text] of Object.entries(files)) { const file = path.join(root, name); if (text === null) fs.rmSync(file); else { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); } } };
+const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root, stdio: 'pipe' });
+fs.mkdirSync(root);
+git('init', '-q');
+write({ ...before, '.vscode/settings.json': '{ "codeFlow.phpPath": "C:/not/the/users/choice.exe" }' });
+git('add', '-A'); git('commit', '-qm', 'before');
+write(after);
+
+const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
+const done = spawnSync(process.argv[2], [root, `--extensionDevelopmentPath=${path.resolve(__dirname, '../../extension')}`, `--extensionTestsPath=${path.join(__dirname, 'suite.js')}`,
+  `--user-data-dir=${path.join(base, 'profile')}`, `--extensions-dir=${path.join(base, 'extensions')}`, '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-gpu', '--disable-updates'], { env: { ...env, CODE_FLOW_RESULT: path.join(base, 'result.txt') }, timeout: 180000 });
+console.log(fs.existsSync(path.join(base, 'result.txt')) ? fs.readFileSync(path.join(base, 'result.txt'), 'utf8') : `no result: ${done.error ?? done.stderr}`);
+try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { console.log(`left behind: ${base}`); }
+process.exitCode = done.status ?? 1;

@@ -2,21 +2,75 @@
 
 A VS Code extension for Laravel projects that draws your Git changes as a diagram: which files changed, how they work together, and what happens step by step when a request comes in.
 
-![A feature drawn as workflow cards](docs/cards.png)
+![A feature drawn as workflow cards](docs/extension.png)
 
-> **Status: design stage.** The extension itself is not built yet. This repository holds a clickable design page that shows how it will look and work. The [roadmap](#roadmap) lists what comes next.
+> **Status: first working version.** It draws your changes as cards and opens files and diffs. The other drawing styles, ticks and notes exist only on the [design page](#try-the-design-page) so far. The [roadmap](#roadmap) lists what comes next.
 
-## Try the design page
+## Install
 
-You need a current version of Chrome, Edge or Firefox. There is nothing to install.
+You need:
 
-1. Get the code:
+- VS Code 1.90 or newer, with its built-in Git support switched on
+- PHP 8.1 or newer
+- Python 3, only to pack the extension
+
+1. Get the code and pack it:
 
    ```bash
    git clone https://github.com/faresElshinawy/CodeFlow.git
+   cd CodeFlow
+   python pack.py
    ```
 
-2. Open `CodeFlow/design/mockup.html` in your browser. A double-click is enough.
+2. Install the file that was made:
+
+   ```bash
+   code --install-extension code-flow.vsix
+   ```
+
+3. In VS Code, press Ctrl+Shift+P and run **Developer: Reload Window**.
+
+To update, run `git pull` and repeat the steps, with `--force` at the end of the install command.
+
+## Use
+
+1. Open your Laravel project in VS Code.
+2. Press Ctrl+Shift+P and run **Code Flow: Show changes as a diagram**. The same button is at the top of the Source Control view.
+3. Pick a feature on the left.
+
+| To do this | Do that |
+|---|---|
+| See what changed in a method | Click its card. "Whole file" shows every change in the file |
+| Open the file, or VS Code's own diff | Click the card, then "Open file" or "Open diff" |
+| See the lines that connect two files | Click the arrow between them, then a line to open it |
+| Show the smaller steps | Click a label such as "+2 observers" |
+| See changes further down the line | Click "+3 deeper changes" |
+| Look at your latest commit too | Choose "Last commit and uncommitted" at the top |
+| Move and zoom | Drag the background, and scroll. "Fit" shows everything again |
+
+The diagram refreshes when you save a file or when something changes in Git.
+
+### What the list on the left means
+
+| Entry | What is in it |
+|---|---|
+| All changed files | Every changed file, by folder. Test files are only counted |
+| Shared code | Changed methods that more than three features use, with those features |
+| Other changes | Changed code that no route reaches, and files without changed methods |
+| Below the line | Features: routes whose own code changed, grouped by controller |
+
+### If something does not work
+
+| What you see | What to do |
+|---|---|
+| "PHP was not found" | Set `codeFlow.phpPath` in your user settings to the full path of your PHP program |
+| "No changes" | Everything is committed. Choose "Last commit and uncommitted" at the top |
+| The command is missing | VS Code does not trust the folder yet. Run **Workspaces: Manage Workspace Trust** |
+| "Calls could not be followed" in a popup | The code does not say which class a value has. A type or an `@return Collection<int, Order>` comment helps |
+
+## Try the design page
+
+The design page shows how the finished extension will look, with all four styles, ticks and notes. Open `design/mockup.html` from this repository in Chrome, Edge or Firefox. A double-click is enough.
 
 The page draws one feature of an invented online shop. Nothing you do on it changes a file. Ticks and notes are gone when you reload.
 
@@ -80,32 +134,55 @@ The page draws one feature of an invented online shop. Nothing you do on it chan
 ## Roadmap
 
 - [x] **1. Design page**
-- [ ] **2. First working version.** Reads your uncommitted changes and draws them as cards, with popup, open file and open diff
+- [x] **2. First working version.** Reads your uncommitted changes and draws them as cards, with popup, open file and open diff
 - [ ] **3. Explore the code.** Right-click a folder, file or method to see its flow, changed or not
 - [ ] **4. Other styles.** Flowchart, sequence and map inside VS Code
 - [ ] **5. Review.** Ticks, notes, stage and discard
 - [ ] **6. Commit and branch.** Draw one commit, or a whole branch against another
 
-### What the extension will and will not do
+### What the extension does and does not do
 
-- It will read PHP and Laravel code without running it: no `artisan`, no `.env`, no database.
-- It will work on your computer only and send nothing anywhere.
-- It will not guess. When the code does not say which class a call goes to, the popup will say so.
-- Middleware and Blade views will not be part of the diagram.
+- It reads PHP and Laravel code without running it: no `artisan`, no `.env`, no database.
+- It works on your computer only and sends nothing anywhere.
+- It only reads your project and your Git history. It changes neither.
+- It does not guess. When the code does not say which class a call goes to, the popup says so.
+- Middleware and Blade views are not part of the diagram.
+- The order of steps is the order in the code, not a recording of a real request.
 
 ## What is in this repository
 
 ```
-design/
-  mockup.html       the design page
-  mockup.css        its look, in a dark and a light theme
-  mockup.js         the four styles, the popup, ticks and notes
-  sample-flow.js    the invented online shop
+extension/
+  extension.js      opens the panel, files and diffs in VS Code
+  session.js        reads the project, refreshes, answers the screen
+  changes.js        which files differ from a commit
+  code/             reads PHP and works out which method calls which
+  view/             the screen
+  lib/php-parser/   nikic/php-parser 5.10.0, with its licence
+design/             the design page and its invented shop
+test/               the tests, with another small invented shop
 docs/               pictures for this page
+pack.py             makes code-flow.vsix
 ```
 
-The page is plain HTML, CSS and JavaScript. To change it, edit a file and reload.
+## Work on it
+
+There is nothing to build. After a change, pack and install again.
+
+```bash
+node --test test/code-flow.test.js
+```
+
+This runs the tests. They need Node 18, PHP and Git.
+
+```bash
+node test/vscode/run.js "C:/path/to/Code.exe"
+```
+
+This opens a separate VS Code with an empty profile for a few seconds and tests the extension there.
 
 ## License
 
 [MIT](LICENSE)
+
+The extension includes [nikic/php-parser](https://github.com/nikic/PHP-Parser), which has a BSD 3-Clause licence.
