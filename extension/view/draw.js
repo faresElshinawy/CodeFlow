@@ -239,7 +239,8 @@ window.codeFlowDraw = (() => {
       eye.x = Math.max(16, (stage.clientWidth - width * eye.scale) / 2);
       eye.y = Math.max(14, (stage.clientHeight - height * eye.scale) / 2);
       tall = eye.scale < 0.75 && height / width > stage.clientHeight / stage.clientWidth;
-      if (tall) { eye.scale = Math.min(1, Math.max(0.5, (stage.clientWidth - 48) / width)); eye.x = Math.max(16, (stage.clientWidth - width * eye.scale) / 2); eye.y = 14; }
+      if (tall) { eye.scale = Math.min(1, Math.max(0.3, (stage.clientWidth - 48) / width)); // never cut off at the side
+        eye.x = Math.max(16, (stage.clientWidth - width * eye.scale) / 2); eye.y = 14; }
       look();
     };
     const zoom = (factor, x = stage.clientWidth / 2, y = stage.clientHeight / 2) => {
