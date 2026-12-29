@@ -1,11 +1,11 @@
 :root {
   color-scheme: dark;
-  --ground: light-dark(#f4f6f9, #14171d);
-  --bar: light-dark(#ffffff, #1b1f27);
-  --side: light-dark(#eceff4, #181c23);
-  --card: light-dark(#ffffff, #20252e);
-  --control: light-dark(#e3e8ef, #262c37);
-  --edge: light-dark(#cbd3df, #39414f);
+  --ground: var(--vscode-editor-background, light-dark(#f4f6f9, #14171d));
+  --bar: light-dark(color-mix(in srgb, var(--ground), #fff 60%), color-mix(in srgb, var(--ground), #fff 4%));
+  --side: light-dark(color-mix(in srgb, var(--ground), #0b1b36 4%), color-mix(in srgb, var(--ground), #fff 2%));
+  --card: light-dark(#ffffff, color-mix(in srgb, var(--ground), #dfe9ff 7%));
+  --control: light-dark(color-mix(in srgb, var(--ground), #0b1b36 8%), color-mix(in srgb, var(--ground), #dfe9ff 11%));
+  --edge: light-dark(color-mix(in srgb, var(--ground), #0b1b36 18%), color-mix(in srgb, var(--ground), #dfe9ff 20%));
   --ink: light-dark(#141a24, #f8fafc);
   --soft: light-dark(#46536a, #aab5c6);
   --line: light-dark(#66758e, #8fa0b8);
@@ -21,10 +21,10 @@
   --observer: light-dark(#4d7c0f, #a3e635);
   --job: light-dark(#c2410c, #fb923c);
 }
-:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=light], :root:has(body.vscode-light, body.vscode-high-contrast-light) { color-scheme: light; }
 
 * { box-sizing: border-box; min-width: 0; }
-html, body { height: 100%; margin: 0; }
+html, body { height: 100%; margin: 0; padding: 0; }
 body { display: flex; flex-direction: column; background: var(--ground); color: var(--ink); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
 button, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; background: var(--control); border: 1px solid transparent; border-radius: 7px; padding: 5px 12px; }
@@ -198,3 +198,23 @@ button.sign:hover { background: var(--accent); color: #fff; }
   .hint { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* only in the extension */
+.missing { color: var(--deleted); }
+.row.gap { color: var(--soft); background: var(--card); }
+.message { margin: 0; padding: 9px 24px; background: color-mix(in srgb, var(--changed) 14%, var(--bar)); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.info { margin: 0; padding: 0 18px 12px; color: var(--soft); }
+.busy #refresh { opacity: .55; }
+nav summary { cursor: pointer; color: var(--soft); font-size: 12.5px; padding: 6px 8px; border-radius: 7px; }
+nav summary:hover { background: var(--control); }
+nav button span:first-child { overflow-wrap: anywhere; }
+#page { flex: 1; overflow: auto; padding: 14px 24px; }
+#page h3 { margin: 18px 0 6px; font-size: 13.5px; font-weight: 600; color: var(--soft); }
+#page ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-width: 900px; }
+#page li > button { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--edge); border-radius: 9px; padding: 8px 13px; }
+#page li .where { margin-left: auto; color: var(--soft); text-align: right; overflow-wrap: anywhere; }
+#page .uses { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 6px 22px; }
+#page .uses button { font-size: 13px; padding: 3px 10px; }
+.empty { max-width: 520px; margin: 9vh auto; text-align: center; color: var(--soft); }
+.empty b { display: block; color: var(--ink); font-size: 18px; margin-bottom: 6px; }
+#page summary { cursor: pointer; width: max-content; margin: 4px 0 4px 14px; color: var(--soft); font-size: 13px; }

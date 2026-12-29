@@ -1,0 +1,68 @@
+// Which files differ between a commit and the files on disk, with both texts.
+
+const fs = require('fs/promises'), path = require('path');
+const { run } = require('./run');
+
+const MAX_SIZE = 2 * 1024 * 1024;
+const isTest = (file) => /(^|\/)tests?\//i.test(file) || /Test\.php$/.test(file);
+const asText = (buffer) => (buffer.length > MAX_SIZE || buffer.includes(0) ? null : buffer.toString('utf8'));
+const list = (buffer) => buffer.toString().split('\0').filter(Boolean);
+
+class Repository {
+  constructor(root, git = 'git') { this.root = root; this.program = git; }
+
+  /** Reads only, and without the lock that could get in the way of the user's own Git commands. */
+  git(args, options) { return run(this.program, args, { cwd: this.root, env: { GIT_OPTIONAL_LOCKS: '0' }, ...options }); }
+
+  exists(commit, signal) { return this.git(['rev-parse', '--verify', '--quiet', `${commit}^{commit}`], { signal }).then(() => true, () => false); }
+
+  /**
+   * @param from the commit to compare with: HEAD, or HEAD^ to include the last commit (of a merge: its first parent)
+   * @returns [{ path, oldPath, state: new|changed|deleted, test, binary, oldText, newText }]
+   */
+  async changes(from = 'HEAD', signal) {
+    const hasCommit = await this.exists(from, signal);
+    const [prefix, differences, untracked] = await Promise.all([
+      this.git(['rev-parse', '--show-prefix'], { signal }),
+      hasCommit ? this.git(['diff', '--name-status', '-z', '-M', '--no-ext-diff', '--relative', from, '--', '.'], { signal }) : this.git(['ls-files', '-z', '--cached'], { signal }),
+      this.git(['ls-files', '-z', '--others', '--exclude-standard'], { signal }),
+    ]);
+    const files = list(untracked).map((file) => ({ path: file, oldPath: file }));
+    if (hasCommit) {
+      const parts = list(differences);
+      for (let index = 0; index < parts.length;) {
+        const code = parts[index++], oldPath = parts[index++], file = /^[RC]/.test(code) ? parts[index++] : oldPath;
+        files.push({ path: file, oldPath });
+      }
+    } else files.push(...list(differences).map((file) => ({ path: file, oldPath: file })));
+
+    const top = prefix.toString().trim();
+    const old = hasCommit ? await this.show(from, files.map((file) => top + file.oldPath), signal) : [];
+    const found = await Promise.all(files.map(async (file, index) => {
+      const now = await fs.readFile(path.join(this.root, file.path)).catch(() => undefined), before = old[index];
+      if (!now && !before) return null;
+      const [oldText, newText] = [before && asText(before), now && asText(now)];
+      return { ...file, state: !before ? 'new' : !now ? 'deleted' : 'changed', test: isTest(file.path), binary: oldText === null || newText === null, oldText, newText };
+    }));
+    return found.filter(Boolean).sort((a, b) => (a.path < b.path ? -1 : 1));
+  }
+
+  /** The files as they were in a commit. A file that was not there gives undefined. */
+  async show(commit, files, signal) {
+    if (!files.length) return [];
+    const answer = await this.git(['cat-file', '--batch'], { signal, input: files.map((file) => `${commit}:${file}\n`).join('') });
+    let at = 0;
+    return files.map(() => {
+      const end = answer.indexOf(10, at), head = answer.toString('utf8', at, end).split(' ');
+      at = end + 1;
+      if (head.at(-2) !== 'blob') return undefined; // "missing"
+      const size = Number(head.at(-1)), content = answer.subarray(at, at + size);
+      at += size + 1;
+      return content;
+    });
+  }
+
+  async phpFiles(signal) { return [...new Set(list(await this.git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.php'], { signal })))]; }
+}
+
+module.exports = { Repository, isTest };

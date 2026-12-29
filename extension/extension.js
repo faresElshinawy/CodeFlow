@@ -1,0 +1,93 @@
+const vscode = require('vscode'), path = require('path'), { randomBytes } = require('crypto');
+const { Repository } = require('./changes');
+const { Session } = require('./session');
+
+const OLD = 'code-flow-before';
+let current = null; // the open panel
+
+async function gitApi() {
+  const git = vscode.extensions.getExtension('vscode.git');
+  return (await git?.activate())?.getAPI(1) ?? git?.exports.getAPI(1) ?? null;
+}
+
+function page(webview, folder) {
+  const nonce = randomBytes(16).toString('hex'), file = (name) => webview.asWebviewUri(vscode.Uri.joinPath(folder, name));
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Flow</title><link rel="stylesheet" href="${file('style.css')}"></head>
+<body><div id="app"></div>
+<script nonce="${nonce}" src="${file('draw.js')}"></script>
+<script nonce="${nonce}" src="${file('app.js')}"></script></body></html>`;
+}
+
+async function show(context) {
+  const active = vscode.window.activeTextEditor?.document.uri;
+  const folder = (active && vscode.workspace.getWorkspaceFolder(active)) ?? vscode.workspace.workspaceFolders?.[0];
+  if (!folder || folder.uri.scheme !== 'file') return vscode.window.showInformationMessage('Open a project folder first, then show its changes.');
+  if (current?.root === folder.uri.fsPath) return current.panel.reveal();
+  current?.panel.dispose();
+
+  const views = vscode.Uri.joinPath(context.extensionUri, 'view'), root = folder.uri.fsPath;
+  const panel = vscode.window.createWebviewPanel('codeFlow', 'Code Flow', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [views] });
+  const git = await gitApi().catch(() => null);
+  const php = vscode.workspace.getConfiguration('codeFlow').get('phpPath') || 'php';
+  const session = new Session(new Repository(root, git?.git.path), php, (message) => panel.webview.postMessage(message));
+  const watched = [];
+
+  const uri = (file) => vscode.Uri.joinPath(folder.uri, file);
+  const before = (change) => vscode.Uri.from({ scheme: OLD, path: `/${change.oldPath}`, query: String(session.turn) });
+  const at = (line) => ({ selection: new vscode.Range(line - 1, 0, line - 1, 0), viewColumn: vscode.ViewColumn.Beside, preview: true });
+
+  const open = async (place) => vscode.window.showTextDocument(place.change?.state === 'deleted' ? before(place.change) : uri(place.path), at(place.line));
+  const compare = async ({ change, line, path: file }) => {
+    if (!change) return;
+    if (change.state === 'new') return open({ path: file, line, change });
+    if (change.state === 'deleted') return open({ path: file, line, change });
+    await vscode.commands.executeCommand('vscode.diff', before(change), uri(change.path), `${path.basename(change.path)} (before and now)`, at(line));
+  };
+
+  const receive = async (message) => {
+    if (message.type === 'ready') return session.refresh(0);
+    if (message.type === 'refresh') return session.refresh(0);
+    if (message.type === 'from') { session.from = message.id === 'last' ? 'HEAD^' : 'HEAD'; return session.refresh(0); }
+    if (message.type === 'settings') return vscode.commands.executeCommand('workbench.action.openSettings', 'codeFlow.phpPath');
+    if (message.type === 'open' || message.type === 'compare') {
+      const place = session.place(message);
+      if (!place) return;
+      try { await (message.type === 'open' ? open : compare)(place); } catch (error) { vscode.window.showErrorMessage(`Code Flow could not open ${place.path}: ${error.message}`); }
+      return;
+    }
+    session.answer(message);
+  };
+  const mine = current = { root, panel, session, receive };
+  panel.webview.onDidReceiveMessage(receive, null, watched);
+
+  const refresh = () => { session.refresh(); };
+  watched.push(vscode.workspace.onDidSaveTextDocument((document) => { if (document.uri.fsPath.startsWith(root + path.sep)) refresh(); }));
+  const follow = (repository) => { if (repository && !path.relative(repository.rootUri.fsPath, root).startsWith('..')) watched.push(repository.state.onDidChange(refresh)); };
+  for (const repository of git?.repositories ?? []) follow(repository);
+  if (git) watched.push(git.onDidOpenRepository(follow));
+  watched.push(vscode.workspace.onDidChangeConfiguration((event) => {
+    if (!event.affectsConfiguration('codeFlow.phpPath')) return;
+    session.index.php = vscode.workspace.getConfiguration('codeFlow').get('phpPath') || 'php';
+    refresh();
+  }));
+
+  panel.onDidDispose(() => { session.stop(); for (const one of watched) one.dispose(); if (current === mine) current = null; });
+  panel.webview.html = page(panel.webview, views);
+}
+
+function activate(context) {
+  context.subscriptions.push(
+    vscode.commands.registerCommand('codeFlow.show', () => show(context)),
+    // The left side of a diff: the file as it was, straight from what was read.
+    vscode.workspace.registerTextDocumentContentProvider(OLD, {
+      provideTextDocumentContent: (uri) => current?.session.model?.files.find((file) => `/${file.oldPath}` === uri.path)?.oldText ?? '',
+    }),
+  );
+  return { current: () => current }; // for the tests
+}
+
+module.exports = { activate, deactivate() { current?.session.stop(); } };

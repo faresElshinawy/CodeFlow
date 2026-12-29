@@ -1,0 +1,176 @@
+// One feature as cards, folded steps and links. The styles on the screen only draw this.
+
+const { Linker } = require('./linker');
+const { diffRows, count, toLines } = require('./diff');
+const { shortName } = require('./features');
+
+const MAX_UNCHANGED = 8;
+const NAMES = { observer: 'observer', validation: 'rule', response: 'resource', service: 'class', model: 'model', job: 'job', controller: 'controller', helper: 'helper' };
+const plural = (name) => (name === 'class' ? 'classes' : `${name}s`);
+
+/** The end of a long address. The full one stands in the title. */
+const shortUri = (uri) => {
+  const parts = uri.split('/');
+  while (parts.join('/').length > 30 && parts.length > 2) parts.splice(0, 1);
+  const short = parts.join('/');
+  return short === uri ? uri : short.replace(/^\//, '');
+};
+
+class FlowBuilder {
+  constructor(model) { Object.assign(this, model); }
+
+  source(key) {
+    const removed = this.changed.get(key)?.state === 'deleted';
+    return { linker: removed ? this.before : this.linker, removed };
+  }
+
+  type(owner) {
+    if (owner.kind === 'functions' || this.helpers.has(owner.name.toLowerCase())) return 'helper';
+    const { name } = owner, { linker } = this;
+    if (linker.is(name, 'request') || linker.is(name, 'rule')) return 'validation';
+    if (linker.is(name, 'resource')) return 'response';
+    if (linker.is(name, 'model') || owner.kind === 'enum' || /\\Models\\/.test(name)) return 'model';
+    if (/\\Observers\\/.test(name) || [...linker.observers.values()].some((list) => list.includes(name))) return 'observer';
+    if (linker.is(name, 'job') || /\\(Jobs|Listeners)\\/.test(name)) return 'job';
+    if (/\\Controllers\\/.test(name)) return 'controller';
+    return 'service';
+  }
+
+  line(file, number) { return (toLines(this.linker.files.get(file)?.text)[number - 1] ?? '').trim(); }
+
+  /** A card for a method. Its code has "+", "-" or " " before each line. */
+  card(key, more = {}) {
+    const { linker, removed } = this.source(key), { class: owner, method, file } = linker.method(key), change = this.changed.get(key);
+    const rows = change ? diffRows(change.oldText, change.newText, method.line) : toLines(linker.files.get(file).text).slice(method.line - 1, method.end).map((text, index) => ({ sign: ' ', line: method.line + index, text }));
+    const indent = Math.min(...rows.filter((row) => row.text.trim()).map((row) => row.text.match(/^\s*/)[0].length));
+    return {
+      type: this.type(owner), name: owner.kind === 'functions' ? file.split('/').at(-1) : shortName(owner.name), method: `${method.name}()`, file, line: method.line,
+      code: rows.map((row) => row.sign + row.text.slice(indent)).join('\n'),
+      ...(change && { state: change.state, ...count(rows) }), gone: removed, fileId: this.files.findIndex((one) => one.path === file || one.oldPath === file), unknown: linker.steps(key).unknown, ...more,
+    };
+  }
+
+  /** The steps of a method. Unchanged methods of the same class are replaced by what they do. */
+  stepsOf(key, seen = new Set([key])) {
+    const own = key.slice(0, key.lastIndexOf('::'));
+    return this.linker.steps(key).flatMap((step) => {
+      const found = { ...step, from: key };
+      if (step.kind !== 'calls' || step.to.slice(0, step.to.lastIndexOf('::')) !== own) return [found];
+      if (seen.has(step.to)) return [];
+      seen.add(step.to);
+      return [...(this.changed.has(step.to) ? [found] : []), ...this.stepsOf(step.to, seen)];
+    });
+  }
+
+  at(step) { const { file } = this.linker.method(step.from); return [file, step.line, this.line(file, step.line)]; }
+
+  build(feature) {
+    const { linker } = this, { route } = feature, cards = {}, links = new Map(), owners = new Map();
+    const columns = [['route'], [], [], []], middle = [];
+    cards.route = { type: 'route', name: `${route.file.split('/').at(-1)}:${route.line}`, method: `${route.verb} ${shortUri(route.uri)}`, file: route.file, line: route.line, code: ` ${this.line(route.file, route.line)}`, fileId: this.files.findIndex((file) => file.path === route.file), unknown: 0, missing: feature.missing && `${shortName(route.controller)}.${route.method ?? ''}()` };
+
+    const link = (from, to, kind, at) => {
+      const id = `${from} ${to}`, found = links.get(id) ?? { from, to, kind, at: [] };
+      if (at && !found.at.some((one) => one[0] === at[0] && one[1] === at[1])) found.at.push(at);
+      links.set(id, found);
+    };
+    /** Adds a card once, and remembers which methods it stands for. */
+    const place = (id, column, make, keys) => {
+      if (!cards[id]) { cards[id] = { ...make(), keys: [] }; columns[column].push(id); }
+      for (const key of keys) { if (!cards[id].keys.includes(key)) cards[id].keys.push(key); if (!owners.has(key)) owners.set(key, id); }
+      return id;
+    };
+    const classOf = (key) => key.slice(0, key.lastIndexOf('::'));
+
+    if (feature.key) {
+      const requests = linker.requests(feature.key).filter((request) => request.methods.length).map(({ name, methods }) => {
+        const main = methods.find((key) => this.changed.has(key)) ?? methods[0];
+        const id = place(classOf(main), 0, () => this.card(main), [main, ...methods.filter((key) => key !== main && this.changed.has(key))]);
+        link('route', id, 'handles', [route.file, route.line, this.line(route.file, route.line)]);
+        return { id, name };
+      });
+      const start = linker.method(feature.key), controller = place(classOf(feature.key), 1, () => this.card(feature.key), [feature.key]);
+      const signature = [start.file, start.method.line, this.line(start.file, start.method.line)];
+      for (const { id } of requests) link(id, controller, 'handles', signature);
+      if (!requests.length) link('route', controller, 'handles', [route.file, route.line, this.line(route.file, route.line)]);
+
+      const steps = this.stepsOf(feature.key), services = [];
+      for (const step of steps) {
+        if (step.kind !== 'calls' || this.type(linker.method(step.to).class) !== 'service' || step.own) continue;
+        const id = place(classOf(step.to), 2, () => this.card(step.to, { via: step.via }), [step.to]);
+        link(controller, id, 'calls', this.at(step));
+        if (!services.includes(id)) services.push(id);
+      }
+      const outcomes = (from, list) => {
+        for (const step of list) {
+          if (step.kind === 'saves') {
+            const id = place(`saved ${step.model}`, 3, () => this.saved(step), step.observers);
+            link(from, id, 'saves', this.at(step));
+          } else if (step.kind === 'queues' || step.kind === 'triggers') {
+            const label = step.kind === 'triggers' ? `Listener of ${shortName(step.event)}` : step.after ? 'Job, queued after commit' : 'Job';
+            if (classOf(step.to) !== from) link(from, place(classOf(step.to), 3, () => this.card(step.to, { label }), [step.to]), step.kind, this.at(step));
+          } else if (step.kind === 'answers' && classOf(step.to) !== from) link(from, place(classOf(step.to), 3, () => this.card(step.to), [step.to]), 'answers', this.at(step));
+        }
+      };
+      outcomes(controller, steps);
+      for (const id of services) outcomes(id, cards[id].keys.flatMap((key) => this.stepsOf(key)));
+      this.folds(cards, owners, { controller });
+    }
+
+    const used = columns.map((ids, column) => ({ ids, column })).filter(({ ids }) => ids.length);
+    for (const { ids, column } of used) middle.push(column === 0 ? ids.at(ids.length > 1 ? 1 : 0) : ids[Math.floor((ids.length - 1) / 2)]);
+    for (const card of Object.values(cards)) delete card.keys;
+    return { id: feature.id, title: feature.title, route: `${route.verb} ${route.uri}`, cards, columns: used.map(({ ids }) => ids), middle, links: [...links.values()] };
+  }
+
+  /** A saved model has no method in the app: its card shows the lines that save it. */
+  saved(step) {
+    const owner = this.linker.class(step.model), [file, line, code] = this.at(step);
+    return { type: 'model', label: 'Model, saved', name: shortName(step.model), method: `${step.name}()`, file, line, code: ` ${code}`, note: 'Laravel saves the model here:', fileId: this.files.findIndex((one) => one.path === file), modelFile: owner?.file, unknown: 0 };
+  }
+
+  /** Everything that has no card of its own goes under the card that uses it. */
+  folds(cards, owners, { controller }) {
+    const main = new Set(Object.keys(cards)), rows = new Map([...main].map((id) => [id, []]));
+    const add = (owner, key) => { if (owners.has(key)) return; owners.set(key, owner); rows.get(owner).push(key); };
+
+    for (const id of main) {
+      const { keys } = cards[id];
+      if (!keys) continue;
+      if (cards[id].type === 'model') { for (const key of keys) rows.get(id).push(key); continue; }
+      for (const key of keys.slice(1)) rows.get(id).push(key);
+      for (const key of keys) for (const step of this.stepsOf(key)) {
+        if (step.kind === 'saves') { if (id !== controller) for (const to of step.observers) add(id, to); continue; }
+        if (step.kind === 'creates' && !this.changed.has(step.to)) continue;
+        if (!main.has(step.to.slice(0, step.to.lastIndexOf('::'))) || this.changed.has(step.to)) add(id, step.to);
+      }
+    }
+
+    // Changed code further away, found from the card that is nearest to it. Removed code is found in the old version.
+    const deep = new Map([...main].map((id) => [id, []]));
+    for (const [world, wanted] of [[this.linker, (key) => this.changed.has(key)], [this.before, (key) => this.changed.get(key)?.state === 'deleted']]) {
+      if (!world) continue;
+      const from = new Map(owners), queue = [...from.keys()].filter((key) => world.method(key));
+      for (let index = 0; index < queue.length; index++) for (const step of world.steps(queue[index])) for (const to of Linker.targets(step)) {
+        if (from.has(to)) continue;
+        from.set(to, from.get(queue[index]));
+        queue.push(to);
+        if (wanted(to)) { deep.get(from.get(to)).push(to); owners.set(to, from.get(to)); }
+      }
+    }
+
+    for (const id of main) {
+      const all = rows.get(id), changed = all.filter((key) => this.changed.has(key)), same = all.filter((key) => !this.changed.has(key));
+      const shown = [...changed, ...same.slice(0, Math.max(0, MAX_UNCHANGED - changed.length))];
+      const put = (key) => { cards[key] ??= this.card(key); return key; };
+      if (shown.length) {
+        const types = new Set(shown.map((key) => this.type(this.source(key).linker.method(key).class)));
+        const name = types.size === 1 ? NAMES[[...types][0]] : 'step';
+        Object.assign(cards[id], { folds: shown.map(put), foldCount: all.length, foldName: name, foldPlural: plural(name), more: all.length - shown.length });
+      }
+      if (deep.get(id).length) cards[id].deep = deep.get(id).map(put);
+    }
+  }
+}
+
+module.exports = { FlowBuilder, TYPES: ['route', ...Object.keys(NAMES)] };

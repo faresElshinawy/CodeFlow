@@ -1,0 +1,39 @@
+{
+  "name": "code-flow",
+  "displayName": "Code Flow",
+  "description": "Draws your Git changes in a Laravel project as a diagram: which files changed and how they work together.",
+  "version": "0.1.0",
+  "publisher": "faresElshinawy",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/faresElshinawy/CodeFlow.git" },
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Visualization", "SCM Providers"],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "extensionDependencies": ["vscode.git"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false, "description": "Code Flow starts PHP and Git to read the project." },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "codeFlow.show", "title": "Show changes as a diagram", "category": "Code Flow", "icon": "$(type-hierarchy)" }
+    ],
+    "menus": {
+      "scm/title": [
+        { "command": "codeFlow.show", "when": "scmProvider == git", "group": "navigation" }
+      ]
+    },
+    "configuration": {
+      "title": "Code Flow",
+      "properties": {
+        "codeFlow.phpPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The PHP program that reads your code, version 8.1 or newer. Empty: `php` from your PATH. Can only be set in your user settings."
+        }
+      }
+    }
+  }
+}
