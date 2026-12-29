@@ -10,6 +10,7 @@ const { stage, discard } = require('./review/gitActions');
 const { NOW, resolve } = require('./compare');
 const { pickCommit, pickBranch } = require('./pick');
 
+const REST = 10 * 60 * 1000;
 const OLD = 'code-flow-before', THEN = 'code-flow-commit'; // files before a change, and as they are in a commit
 const texts = new Map(); // what these files hold, by address
 /** An address for a text that is not on disk. The text is part of it, so an open editor never shows another one. */
@@ -115,6 +116,8 @@ async function openProject(context, folder, sideBar) {
   };
 
   const receive = async (message) => {
+    if (message.type === 'memory') return session.answer(message);
+    if (message.type === 'free') return session.free();
     if (message.type === 'style') return ['cards', 'flowchart', 'sequence'].includes(message.style) ? store.update('style', message.style) : undefined;
     if (message.type === 'ready') { project.panel?.webview.postMessage({ type: 'style', style: store.get('style', 'cards') }); project.sendColors(); project.sendSideBar(); project.panelReady(); return session.refresh(0); }
     if (message.type === 'colors') return vscode.workspace.getConfiguration('codeFlow').update('colors', cleanColors(message.colors), vscode.ConfigurationTarget.Global);
@@ -123,6 +126,7 @@ async function openProject(context, folder, sideBar) {
     if (message.type === 'refresh') return session.refresh(0);
     if (message.type === 'from') return project.compare(message.id);
     if (message.type === 'choose') return choose(project);
+    if (!session.model) message = await session.wake(message); // the memory was given back
     if (message.type === 'stage') return change(stage, message);
     if (message.type === 'discard') return change(discard, message);
     if (message.type === 'copyNotes') { await project.copy(session.notes.asText()); return vscode.window.setStatusBarMessage('Notes copied', 3000); }
@@ -168,7 +172,7 @@ async function openProject(context, folder, sideBar) {
       panel.iconPath = vscode.Uri.joinPath(views, 'icon.svg');
       project.opened = new Promise((resolve) => { project.panelReady = resolve; });
       panel.webview.onDidReceiveMessage(receive);
-      panel.onDidDispose(() => { if (project.panel === panel) project.panel = null; project.panelReady(); });
+      panel.onDidDispose(() => { if (project.panel === panel) project.panel = null; project.panelReady(); project.rest(); });
       panel.webview.html = page(panel.webview, views);
       return project.opened;
     },
@@ -176,10 +180,13 @@ async function openProject(context, folder, sideBar) {
     /** Shows something in the diagram: a feature, a page of the list, a folder, a file or a method. */
     async go(what) { await project.show(); project.panel?.webview.postMessage({ type: 'go', ...what }); },
 
+    /** Nobody looks at the diagram or the lists: after a while the memory is given back. */
+    rest(wait = REST) { clearTimeout(project.resting); if (!project.panel && !sideBar.visible) project.resting = setTimeout(() => { if (!project.panel && !sideBar.visible) session.free(); }, wait); },
+
     /** Reads again if something changed while nobody looked. */
     look() { if (!session.model || project.stale) { project.stale = false; session.refresh(0); } },
 
-    dispose() { session.stop(); project.panel?.dispose(); for (const one of watched) one.dispose(); },
+    dispose() { clearTimeout(project.resting); session.stop(); project.panel?.dispose(); for (const one of watched) one.dispose(); },
   };
 
   /** Nobody looks: then nothing is read until somebody does. */
@@ -187,7 +194,7 @@ async function openProject(context, folder, sideBar) {
     if (session.compare.kind === 'commit') return; // a commit never changes
     if (project.panel || sideBar.visible) session.refresh(); else project.stale = true;
   };
-  watched.push(sideBar.onDidChangeVisibility(() => project.sendSideBar()));
+  watched.push(sideBar.onDidChangeVisibility(() => { project.sendSideBar(); project.rest(); }));
   watched.push(vscode.workspace.onDidSaveTextDocument((document) => { if (document.uri.fsPath.startsWith(root + path.sep)) refresh(); }));
   // Git's own events wait until the window is in front. Changes from another program should not.
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, '**/*'));

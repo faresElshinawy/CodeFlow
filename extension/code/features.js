@@ -119,19 +119,19 @@ function analyse(world, changes) {
     const id = key ?? `${route.verb} ${route.uri}`;
     if (features.has(id)) continue;
     const starts = key ? [[key, 0], ...linker.requests(key).flatMap((request) => request.methods.map((method) => [method, 1]))] : [];
-    features.set(id, { id, key, route, title: titleOf(route), group: groupOf(route.controller), reach: linker.reach(starts), missing: Boolean(route.controller && !key && linker.ownsAll(route.controller)), starts });
+    features.set(id, { id, key, route, title: titleOf(route), group: groupOf(route.controller), missing: Boolean(route.controller && !key && linker.ownsAll(route.controller)), starts });
   }
   // Pages of plain PHP: code that runs by itself, and that no other file includes.
   const included = new Set(linker.includes().map(({ to }) => to));
   for (const file of world.now.keys()) {
     const key = !isSettings(file) && !/(^|\/)routes\//i.test(file) && !included.has(file) && linker.script(file);
-    if (key) features.set(key, { id: key, key, route: null, title: file.split('/').at(-1), subtitle: file, group: `Scripts in ${file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : 'the project folder'}`, reach: linker.reach([[key, 0]]), missing: false, starts: [[key, 0]] });
+    if (key) features.set(key, { id: key, key, route: null, title: file.split('/').at(-1), subtitle: file, group: `Scripts in ${file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : 'the project folder'}`, missing: false, starts: [[key, 0]] });
   }
 
   const classUse = new Map(), users = new Map([...changed.keys()].map((key) => [key, []]));
   for (const feature of features.values()) {
     const classes = new Set();
-    for (const [key, depth] of feature.reach) { classes.add(key.slice(0, key.lastIndexOf('::'))); if (users.has(key)) users.get(key).push({ feature, depth }); }
+    for (const [key, depth] of linker.reach(feature.starts)) { classes.add(key.slice(0, key.lastIndexOf('::'))); if (users.has(key)) users.get(key).push({ feature, depth }); }
     for (const name of classes) classUse.set(name, (classUse.get(name) ?? 0) + 1);
     if (before) for (const [key, depth] of before.reach(feature.starts.filter(([start]) => before.method(start)))) if (changed.get(key)?.state === 'deleted') users.get(key).push({ feature, depth });
   }
@@ -147,6 +147,7 @@ function analyse(world, changes) {
   // A helper that more than half of all features use says nothing about one of them.
   const helpers = new Set([...classUse].filter(([, uses]) => features.size >= 10 && uses > features.size / 2).map(([name]) => name));
 
+  linker.stepsOf.clear(); // all steps were needed to follow the features. A drawing needs few, and they are found again quickly
   return { users, linker, before, past, files, tests: changes.length - files.length, changed, features, listed: [...listed], shared: shared.sort((a, b) => b.features.length - a.features.length), other, otherFiles: files.filter((file) => !file.methods.length), helpers };
 }
 

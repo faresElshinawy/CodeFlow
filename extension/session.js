@@ -13,6 +13,8 @@ const { refusal } = require('./review/gitActions');
 const { isRead } = require('./code/files');
 const { NOW, resolve, versionKey } = require('./compare');
 
+const { freemem } = require('os');
+
 const shortName = (name) => name.split('\\').at(-1);
 
 class Session {
@@ -23,6 +25,7 @@ class Session {
   constructor(repository, php, send, store = { get: (_, otherwise) => otherwise, update() {} }, wait = 300) {
     Object.assign(this, { repository, send, wait, compare: NOW, versions: null, turn: 0, model: null, flow: null });
     this.index = new Index(php);
+    this.index.onSlow = (slow) => { if (slow) this.send({ type: 'busy', on: true, slow }); };
     this.ticks = new Ticks(store);
     this.notes = new Notes(store);
     this.onNotes = () => {};
@@ -38,6 +41,36 @@ class Session {
     this.since ??= Date.now();
     const left = Math.max(0, Math.min(wait, this.since + longest - Date.now()));
     return new Promise((resolve) => { this.timer = setTimeout(() => { this.since = null; this.read().then(resolve); }, left); });
+  }
+
+  /**
+   * What Code Flow keeps in memory, in bytes. The compressed parts are exact. What the facts need is measured on real projects:
+   * about 2.7 times their length. VS Code runs all extensions in one process, so only that whole process is known exactly.
+   */
+  memory() {
+    let own = 0;
+    for (const { version } of this.index.seen.values()) own += version.bytes;
+    for (const facts of this.index.facts.values()) own += facts.outlines?.length ?? 0;
+    for (const size of this.index.size.values()) own += size * 2.7;
+    return { type: 'memory', own: Math.round(own), files: this.index.facts.size, helpers: this.index.helpers, all: process.memoryUsage().rss, free: freemem() };
+  }
+
+  /** Gives the memory back. What is on the screen stays, and the next question reads the project again. */
+  free() {
+    if (!this.model) return;
+    this.freed = { turn: this.turn, files: this.model.files.map((file) => file.path) };
+    this.index.clear();
+    Object.assign(this, { model: null, builder: null, explorer: null, flow: null });
+    this.send(this.memory());
+  }
+
+  /** Reads the project again if its memory was given back. Numbers of files in the message are of the time before. */
+  async wake(message = {}) {
+    if (this.model) return message;
+    await this.refresh(0);
+    if (!this.model || !this.freed || message.version !== this.freed.turn) return message;
+    const now = (id) => this.model.files.findIndex((file) => file.path === this.freed.files[id]);
+    return { ...message, version: this.turn, ...(message.type === 'file' && { id: now(message.id) }), ...(message.file !== undefined && { file: now(message.file) }) };
   }
 
   stop() { clearTimeout(this.timer); this.running?.abort(); this.turn++; }
@@ -73,7 +106,7 @@ class Session {
     } catch (error) {
       if (turn === this.turn && !signal.aborted) this.send({ type: 'failed', text: error.message.split('\n')[0] });
     } finally {
-      if (turn === this.turn) this.send({ type: 'busy', on: false });
+      if (turn === this.turn) { this.send({ type: 'busy', on: false }); this.send(this.memory()); }
     }
   }
 
@@ -169,7 +202,9 @@ class Session {
 
   /** Answers one message of the screen. Everything is asked for by id; an id that is not known is ignored. */
   answer(message) {
+    if (message.type === 'memory') return this.send(this.memory());
     if (!this.model) return;
+    this.builder.all = new Set(Array.isArray(message.all) ? message.all.map(String) : []); // what the user asked to see completely
     if (message.type === 'feature') {
       const feature = this.model.features.get(message.id);
       if (feature) this.show(message.id, this.builder.build(feature));

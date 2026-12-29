@@ -21,7 +21,7 @@ const FRAMEWORK = {
   thrown: /^(\w*(Exception|Error)|Throwable)$|^(Illuminate|Symfony|Psr)\\.*Exception$/,
   job: /^Illuminate\\(Contracts\\Queue\\ShouldQueue|Foundation\\Bus\\Dispatchable)$/,
 };
-const { Paths } = require('./files');
+const { Paths } = require('./files'), { unpack } = require('./index');
 const SCRIPT = '(script)'; // the name of the code outside functions
 const RULE_METHODS = ['validate', 'passes', '__invoke'];
 const RUN_BY = { through: ['handle', '__invoke'], pipe: ['handle', '__invoke'], call: ['run'], callOnce: ['run'] };
@@ -57,6 +57,12 @@ class Linker {
   method(key) {
     const at = key.lastIndexOf('::'), owner = this.classes.get(key.slice(0, at)), method = owner?.methods.get(key.slice(at + 2));
     return method && { class: owner, method, file: owner.file };
+  }
+
+  /** The decisions and loops of a method, for the flowchart. */
+  outline(key) {
+    const { method, file } = this.method(key), { outlines } = this.files.get(file).facts;
+    return method.outline == null || !outlines ? [] : JSON.parse(unpack(outlines))[method.outline];
   }
 
   /** The key of a method, looked up in the class, its traits and its parents. */

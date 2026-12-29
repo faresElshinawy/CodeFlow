@@ -289,9 +289,13 @@ body.vscode-high-contrast .focus .node:not(.near), body.vscode-high-contrast-lig
 #featureCount { color: var(--soft); }
 #featureList { max-width: 260px; }
 #keys { padding: 2px 10px; color: var(--ink); }
-#keyList { position: fixed; inset: auto 24px 52px auto; margin: 0; padding: 12px 16px; background: var(--card); color: var(--ink); border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 12px 40px rgb(0 0 0 / .4); }
-#keyList dl { display: grid; grid-template-columns: auto auto; gap: 6px 18px; margin: 0; }
-#keyList dt { font-weight: 600; } #keyList dd { margin: 0; color: var(--soft); }
+#memoryInfo { max-width: 400px; } #memoryInfo p { margin: 10px 0; color: var(--soft); font-size: 13px; } #memoryInfo p:last-child { margin-bottom: 0; }
+#memory { padding: 2px 10px; }
+#note button { margin-left: 10px; color: var(--ink); }
+.fold.more { justify-self: start; }
+#keyList, #memoryInfo { position: fixed; inset: auto 24px 52px auto; margin: 0; padding: 12px 16px; background: var(--card); color: var(--ink); border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 12px 40px rgb(0 0 0 / .4); }
+#keyList dl, #memoryInfo dl { display: grid; grid-template-columns: auto auto; gap: 6px 18px; margin: 0; }
+#keyList dt, #memoryInfo dt { font-weight: 600; } #keyList dd, #memoryInfo dd { margin: 0; color: var(--soft); }
 #jumps { display: flex; flex-wrap: wrap; gap: 7px; max-height: 24vh; overflow: auto; padding: 4px; }
 #changes .main { background: var(--accent); color: var(--on-accent, #fff); font-weight: 600; }
 .jump { display: flex; align-items: center; gap: 7px; font-size: 13px; padding: 4px 11px; }

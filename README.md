@@ -52,7 +52,7 @@ To update: `git pull`, `python pack.py`, then the last command with `--force`, a
 
 Names of classes, methods and functions in the window with the code are links, like in an editor. Point at one and it is underlined.
 
-- **Click** a name to see its code in the same window. **← Back** takes you back, step by step.
+- **Click** a name to see its code in the same window. **← Back** at the top left takes you back, step by step.
 - **Alt+click or Ctrl+click** opens its file in the editor.
 
 This works for code of your own project. Names from Laravel or other packages, and calls that cannot be followed for certain, stay plain text.
@@ -180,6 +180,7 @@ The **Keys** button at the bottom shows these too.
 | N, P | Next and previous change. With the window open it shows the code, otherwise the diagram moves there |
 | Tab, Enter | Go to the next card, arrow or name in the code, and open it |
 | Arrow keys, + and −, 0 | Move, zoom, and fit the diagram |
+| Alt+← | Back, in the window and in the diagram. The back button of a mouse does the same |
 | Escape | Close the window with the change |
 
 Cards, arrows and lines have names for screen readers.
@@ -205,6 +206,18 @@ Cards, arrows and lines have names for screen readers.
 It reads every PHP file in the project, in any folder. It leaves out `vendor`, `node_modules`, `storage`, tests, Blade views, and files above 512 KB, which hold data and not code. To leave out more, add folders to `codeFlow.exclude` in your settings, for example `["legacy", "app/Old"]`.
 
 A first look at a very large project takes a few seconds. After that, only changed files are read again.
+
+## Memory
+
+The number at the bottom of the diagram, such as "Memory: 12 MB", is what Code Flow keeps. A click shows more, and **Free the memory** gives it back. The drawing stays, and your next click reads the project again. VS Code runs all extensions in one process, so the number is an estimate.
+
+- A project of 1,500 files needs about 12 MB, one of 14,000 files about 130 MB.
+- While it reads, it starts up to ten small PHP programs. With little free memory it starts fewer and takes longer. It never refuses.
+- When the diagram and the side bar have been closed for ten minutes, the memory is given back by itself.
+
+## Large drawings
+
+A drawing starts short, so that you can read it. Nothing is left out for good: **Show 12 more** opens the rest, in a card, a flowchart, a sequence or a folder. How far you open it is up to you.
 
 ## What it does, and what it does not
 

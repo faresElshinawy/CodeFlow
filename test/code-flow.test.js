@@ -115,7 +115,7 @@ test('every change is in the list: a feature, shared code or other changes', asy
   assert.deepEqual(model.other, ['functions in app/names with spaces.php::spaced', 'app\\services\\newthing::danger']);
   assert.deepEqual(model.otherFiles.map((file) => file.path), ['docs/orders.yaml']);
   assert.equal(model.tests, 1);
-  for (const key of model.changed.keys()) assert.ok(model.other.includes(key) || model.shared.some((one) => one.key === key) || model.listed.some((feature) => feature.reach.has(key)) || model.changed.get(key).uses > 0, key);
+  for (const key of model.changed.keys()) assert.ok(model.other.includes(key) || model.shared.some((one) => one.key === key) || model.users.get(key).some(({ feature }) => model.listed.includes(feature)) || model.changed.get(key).uses > 0, key);
 });
 
 test('the last commit can be compared too, and Windows line endings are no change', async () => {
@@ -788,4 +788,75 @@ test('own classes: a change behind an interface belongs to the code that uses th
   assert.equal(flow.columns.flat().includes('app\\gateways\\paypal'), true);
   const interfaceFile = draw('file app/Contracts/Gateway.php');
   assert.deepEqual(interfaceFile.links.filter(({ kind }) => /is a kind of/.test(kind)).length, 2);
+});
+
+const { Helpers } = require('../extension/code/index');
+
+test('fewer helpers with little free memory, but never none', () => {
+  const MB = 1024 * 1024, count = (files, free, processors = 20) => Helpers.count(files, free, processors);
+  assert.deepEqual(count(14000, 8000 * MB), { count: 10, slow: false });
+  assert.deepEqual(count(14000, 500 * MB), { count: 5, slow: true });
+  assert.deepEqual(count(14000, 10 * MB), { count: 1, slow: true });
+  assert.deepEqual(count(100, 8000 * MB), { count: 1, slow: false });
+  assert.equal(count(14000, 8000 * MB, 2).count, 1);
+});
+
+test('a text comes out of memory exactly as it was read', async () => {
+  const folder = shop(), text = `<?php\r\n// ${'größe الطلب 注文 '.repeat(50)}\r\nfunction odd() { return "\u{1F600}"; }\r\n`, twin = '<?php function twin() {}';
+  write(folder, { 'app/Odd.php': text, 'app/TwinA.php': twin, 'app/TwinB.php': twin });
+  const { session: one } = session(folder);
+  await one.refresh(0);
+  assert.equal(one.textOf('app/Odd.php', 'new'), text);
+  for (const name of ['TwinA', 'TwinB']) assert.ok(one.model.linker.method(`functions in app/${name.toLowerCase()}.php::twin`), name); // the same content in two files is read once
+  const index = one.index;
+  assert.equal(index.facts.size, new Set([...index.seen.values()].map(({ version }) => version.key)).size);
+});
+
+test('memory can be given back, and the next question reads the project again', async () => {
+  const { sent, session: one } = session(root);
+  await one.refresh(0);
+  const before = one.memory(), file = one.model.files.findIndex(({ path: name }) => name === 'app/Services/OrderService.php'), turn = one.turn;
+  assert.ok(before.own > 10000 && before.files > 10 && before.all > before.own && before.free > 0 && before.helpers === 0);
+  one.free(); one.free();
+  assert.equal(one.model, null);
+  assert.deepEqual([sent.at(-1).type, sent.at(-1).own, sent.at(-1).files], ['memory', 0, 0]);
+  one.answer({ type: 'feature', id: CANCEL }); // without waking up nothing happens, and nothing breaks
+  const message = await one.wake({ type: 'file', id: file, version: turn });
+  assert.equal(one.model.files[message.id].path, 'app/Services/OrderService.php');
+  assert.equal(message.version, one.turn);
+  one.answer(message);
+  assert.equal(sent.at(-1).file.path, 'app/Services/OrderService.php');
+  assert.ok(Math.abs(one.memory().own - before.own) < before.own / 10);
+});
+
+test('what a drawing leaves out can be shown completely', async () => {
+  const folder = ownProject(), names = Array.from({ length: 45 }, (_, index) => `Step${index}`), php = (body, name) => `<?php\nnamespace App\\Many;\nclass ${name} {\n${body}\n}\n`;
+  write(folder, { ...Object.fromEntries(names.map((name) => [`app/Many/${name}.php`, php('    public function go() {}', name)])),
+    'app/Many/Boss.php': php(`    public function run(${names.map((name) => `${name} $${name}`).join(', ')}) {\n        if ($a) {\n${names.slice(0, 20).map((name) => `            $${name}->go();`).join('\n')}\n        }\n${names.map((name) => `        $${name}->go();`).join('\n')}\n    }`, 'Boss'),
+    ...Object.fromEntries(names.map((name) => [`app/Many/User${name}.php`, php('    public function use(Boss $boss) { $boss->run(); }', `User${name}`)])) });
+  git(folder, 'add', '-A'); git(folder, 'commit', '-qm', 'many');
+  const { one, sent } = await ownSession(folder), draw = (id, ...all) => { one.answer({ type: 'explore', id, all }); return sent.at(-1).flow; }, id = 'method app\\many\\boss::run';
+  const first = draw(id), more = first.chart.find((step) => step.more && step.name === 'steps'), branch = first.chart.find((step) => step.rows);
+  assert.ok(more && branch.more > 0 && first.sequence.left > 0);
+  assert.equal(draw(id, 'steps').chart.filter((step) => step.card).length, first.chart.filter((step) => step.card).length + more.more);
+  const full = draw(id, branch.name, 'columns');
+  assert.equal(full.chart.find((step) => step.rows).rows.length, 20);
+  assert.deepEqual([full.sequence.left, full.sequence.who.length], [0, 46]);
+  const boss = 'app\\many\\boss', under = first.cards[boss];
+  assert.ok(under.more > 0);
+  assert.equal(draw(id, boss).cards[boss].more, 0);
+  const callers = under.groups.find((group) => group.name === 'users');
+  assert.equal(callers.more, 9); // 45 use it: 6 are drawn, 30 stand under the card
+  assert.equal(draw(id, `${boss} users`).cards[boss].groups.find((group) => group.name === 'users').ids.length, 39);
+  const map = draw('folder app/Many');
+  assert.deepEqual(map.more.map(({ name }) => name), ['cards']);
+  assert.equal(Object.values(draw('folder app/Many', 'cards').cards).filter((card) => card.whole).length, 91);
+  assert.equal(draw('folder app/Many', 'cards', 'arrows').more.length, 0);
+  assert.equal(draw(id).chart.length, first.chart.length); // the next drawing starts short again
+  // Many changes at once: the first stand as cards, every other one is still there under the card.
+  write(folder, Object.fromEntries(names.map((name) => [`app/Many/${name}.php`, php('    public function go() { return 1; }', name)])));
+  await one.refresh(0);
+  const busy = draw(id), rows = busy.cards[boss].folds;
+  assert.ok(busy.columns.every((list) => list.length <= 12));
+  assert.equal(names.filter((name) => busy.columns.flat().includes(`app\\many\\${name.toLowerCase()}`) || rows.includes(`app\\many\\${name.toLowerCase()}::go`)).length, 45);
 });

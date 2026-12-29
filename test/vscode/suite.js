@@ -198,6 +198,15 @@ exports.run = async () => {
     await answer('Delete ticks'); assert.equal(session.ticks.all.size, 0); assert.deepEqual(session.ticks.store.get('ticks'), []);
   });
   await step('closing the diagram leaves the side bar working', async () => { current().panel.dispose(); await until('closed', () => !current().panel); assert.ok(sideBar.sections.list.top.length); });
+  await step('the memory is given back when nobody looks, and comes back with the side bar', async () => {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    current().rest(50); await wait(300); assert.ok(session.model, 'the side bar is still open');
+    await vscode.commands.executeCommand('workbench.action.closeSidebar'); await until('it to hide', () => !sideBar.visible);
+    current().rest(50); await until('the memory to be free', () => !session.model);
+    assert.equal(session.memory().files, 0);
+    await wait(500); await vscode.commands.executeCommand('codeFlow.list.focus');
+    await until('the project to be read again', () => session.model && sideBar.sections.list.top.length);
+  });
   await step('a folder can be drawn with the panel closed', async () => {
     await vscode.commands.executeCommand('codeFlow.showPlace', vscode.Uri.file(path.join(root, 'app', 'Models')));
     await until('the folder', () => current()?.session.flow?.id === 'folder app/Models');

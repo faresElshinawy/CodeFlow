@@ -597,6 +597,9 @@ final class FileReader
 
     private Outline $outline;
 
+    /** @var list<array> of all methods: they are only needed for a flowchart, so they travel and wait as one text */
+    private array $outlines = [];
+
     public function __construct()
     {
         $this->parser = (new \PhpParser\ParserFactory())->createForNewestSupportedVersion();
@@ -607,6 +610,7 @@ final class FileReader
     {
         $this->names = new NameResolver();
         $this->outline = new Outline($code);
+        $this->outlines = [];
         $traverser = new NodeTraverser($this->names);
         $statements = $traverser->traverse($this->parser->parse($code) ?? []);
 
@@ -641,6 +645,7 @@ final class FileReader
         $facts['includes'] = array_values($routes->includes);
         $facts['script'] = $this->script($statements, $code);
         $facts['mentions'] = (object) $facts['mentions'];
+        $facts['outlines'] = $this->outlines ? json_encode($this->outlines, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES, 100000) : null;
 
         return $facts;
     }
@@ -655,7 +660,7 @@ final class FileReader
         $collector = new StepCollector([]);
         (new NodeTraverser($collector))->traverse($inside);
 
-        return $collector->steps ? ['name' => '(script)', 'line' => 1, 'end' => substr_count(rtrim($code), "\n") + 1, 'takes' => [], 'returns' => null, 'relation' => null, 'steps' => $collector->steps, 'places' => $collector->places, 'outline' => $this->outline->of($inside)] : null;
+        return $collector->steps ? ['name' => '(script)', 'line' => 1, 'end' => substr_count(rtrim($code), "\n") + 1, 'takes' => [], 'returns' => null, 'relation' => null, 'steps' => $collector->steps, 'places' => $collector->places, 'outline' => $this->keep($this->outline->of($inside))] : null;
     }
 
     private function classFacts(Stmt\ClassLike $class, array &$facts): array
@@ -790,8 +795,14 @@ final class FileReader
             'relation' => $relation,
             'open' => $method->stmts === null, // of an interface, or abstract: other classes fill it
             'steps' => $collector->steps, 'places' => $collector->places,
-            'outline' => $collector->steps ? $this->outline->of($method->stmts ?? []) : [],
+            'outline' => $collector->steps ? $this->keep($this->outline->of($method->stmts ?? [])) : null,
         ];
+    }
+
+    /** @return int|null the place in $outlines */
+    private function keep(array $outline): ?int
+    {
+        return $outline ? array_push($this->outlines, $outline) - 1 : null;
     }
 
     /** The X in "@return Collection<int, X>" or "@return X[]". */
