@@ -216,6 +216,16 @@ exports.run = async () => {
     assert.deepEqual(JSON.parse(JSON.stringify(config())), { dark: { ground: '#101010' }, light: {} });
     await receive({ type: 'colors', colors: {} });
   });
+  await step('the code stands over the diagram, until the user wants it beside', async () => {
+    const config = () => vscode.workspace.getConfiguration('clarimap'), sent = [], { webview } = current().panel, post = webview.postMessage.bind(webview);
+    assert.equal(config().get('codeWindow'), 'over');
+    webview.postMessage = (message) => { sent.push(message); return post(message); };
+    await receive({ type: 'codeWindow', beside: true });
+    assert.equal(config().get('codeWindow'), 'beside');
+    await until('the diagram to hear it', () => sent.some((one) => one.type === 'codeWindow' && one.beside === true));
+    await receive({ type: 'codeWindow', beside: false });
+    assert.equal(config().inspect('codeWindow').globalValue, undefined, 'back to the default, nothing stays in the settings');
+  });
   await step('delete all asks, and deletes what was chosen', async () => {
     await receive({ type: 'tick', file: file('docs/orders.yaml'), version: session.turn, on: true });
     const answer = (what) => { current().choice = async (...question) => { asked.push(question.join(' ')); return what; }; return vscode.commands.executeCommand('clarimap.deleteAll'); };

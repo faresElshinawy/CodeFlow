@@ -8,6 +8,8 @@ const MAX_UNCHANGED = 8, MAX_CALLERS = 6;
 const MOST_SERVICES = 12, MOST_IN_COLUMN = 7, FEW_FILLERS = 3;
 /** What an arrow says when it is more than a call. */
 const WORDS = { makes: 'makes', runs: 'runs', extends: 'extends', 'is filled by': 'filled by', asks: 'asks' };
+/** Steps that call something. The others only build an object, or say how classes belong together. */
+const CALLS = new Set(['calls', 'queues', 'triggers', 'sends', 'saves', 'answers', 'runs', 'asks']);
 const MAIN = new Set(['service', 'own', 'contract']); // these get a card of their own
 const NAMES = { observer: 'observer', validation: 'rule', response: 'resource', service: 'class', model: 'model', job: 'job', controller: 'controller', own: 'class', contract: 'interface', gate: 'check', command: 'command', helper: 'helper', script: 'script' };
 const plural = (name) => (name === 'class' ? 'classes' : `${name}s`);
@@ -92,15 +94,80 @@ class FlowBuilder {
   }
 
   /** The steps of a method. Unchanged methods of the same class are replaced by what they do. */
-  stepsOf(key, seen = new Set([key])) {
+  stepsOf(key, seen = new Set([key]), linker = this.linker) {
     const own = key.slice(0, key.lastIndexOf('::'));
-    return this.linker.steps(key).flatMap((step) => {
+    return linker.steps(key).flatMap((step) => {
       const found = { ...step, from: key };
       if (step.kind !== 'calls' || step.to.slice(0, step.to.lastIndexOf('::')) !== own) return [found];
       if (seen.has(step.to)) return [];
       seen.add(step.to);
-      return [...(this.changed.has(step.to) ? [found] : []), ...this.stepsOf(step.to, seen)];
+      return [...(this.changed.has(step.to) ? [found] : []), ...this.stepsOf(step.to, seen, linker)];
     });
+  }
+
+  /** What the methods of a card call: Map(method, or saved model -> step), and the names of all calls, also of those that lead nowhere. */
+  callsOf(id, keys, linker) {
+    const to = new Map(), names = new Set(), read = new Set(keys);
+    for (const key of keys) for (const step of linker.method(key) ? this.stepsOf(key, undefined, linker) : []) {
+      read.add(step.from);
+      const target = step.kind === 'saves' ? `saved ${step.model}` : step.to;
+      if (CALLS.has(step.kind) && !target.startsWith(`${id}::`) && !to.has(target)) to.set(target, step);
+    }
+    for (const key of read) for (const [kind, , name] of linker.method(key)?.method.steps ?? []) if (kind === 'call' || kind === 'static') names.add(name.toLowerCase());
+    return { to, names };
+  }
+
+  /** Everything that runs from these methods on, however far away: methods, and "saved ..." for models. */
+  reached(linker, starts) {
+    const found = new Set();
+    for (const [key] of linker.reach(starts.filter(([start]) => linker.method(start)))) {
+      found.add(key);
+      for (const step of linker.steps(key)) if (step.kind === 'saves') found.add(`saved ${step.model}`);
+    }
+    return found;
+  }
+
+  /**
+   * Marks the arrows to code that this feature did not reach before the change, and lists the calls under a card that lead to
+   * code which the feature does not reach any more. Code that only moved to another place is neither. A call whose class was
+   * not known before is not called new: then only the types around it changed.
+   */
+  compareCalls(starts, cards, links, owners) {
+    const classOf = (key) => key.slice(0, key.lastIndexOf('::')), nameOf = (key) => key.slice(key.lastIndexOf('::') + 2), touched = this.touched ??= new Set([...this.changed.keys()].map(classOf));
+    const ids = Object.keys(cards).filter((id) => cards[id].keys?.length && !cards[id].saved && !cards[id].several && touched.has(id));
+    if (!ids.length) return;
+    const past = this.past(), after = this.reached(this.linker, starts), before = this.reached(past, starts);
+    const moved = (target) => (target.startsWith('saved ') ? target : this.linker.find(classOf(target), nameOf(target))); // for example into a parent class
+    for (const target of [...before]) before.add(moved(target));
+    for (const id of ids) {
+      const { keys } = cards[id], now = this.callsOf(id, keys, this.linker), old = this.callsOf(id, keys, past);
+      const said = (step) => (step.kind === 'saves' ? step.name : nameOf(step.to)).toLowerCase();
+      const sure = (step, other) => !['calls', 'saves'].includes(step.kind) || !other.names.has(said(step)) || [...other.to.values()].some((one) => said(one) === said(step));
+      const isNew = ([target, step]) => !old.to.has(target) && !before.has(target) && sure(step, old), cardOf = (target) => (target.startsWith('saved ') ? target : classOf(target)), fresh = new Map();
+      for (const one of now.to) fresh.set(cardOf(one[0]), (fresh.get(cardOf(one[0])) ?? true) && isNew(one));
+      for (const link of links.values()) if (link.from === id && CALLS.has(link.kind) && fresh.get(link.to)) link.fresh = true;
+
+      // A method that was deleted has a row of its own already.
+      const lost = [...old.to].filter(([target, step]) => !after.has(target) && !after.has(moved(target)) && !(this.changed.get(target)?.state === 'deleted' && owners.has(target)) && sure(step, now)).map(([target, step]) => {
+        const card = target.startsWith('saved ') ? `removed ${id} ${target}` : target;
+        cards[card] ??= step.kind === 'saves' ? this.savedBefore(step, past) : this.card(target);
+        return card;
+      });
+      if (lost.length) cards[id].lost = lost;
+
+      // A new call to code that did not change stands in a row under the card: it is no "unchanged step". A method that is new as a whole says enough.
+      const rows = [...now.to].filter((one) => owners.get(one[0]) === id && !this.changed.has(one[0]) && past.method(one[1].from) && isNew(one)).map(([target]) => target);
+      if (!rows.length) continue;
+      for (const key of rows) cards[key] ??= this.card(key);
+      const folds = cards[id].folds ?? [], hidden = rows.filter((key) => !folds.includes(key)).length;
+      Object.assign(cards[id], { called: rows, folds: folds.filter((key) => !rows.includes(key)), more: Math.max(0, (cards[id].more ?? 0) - hidden) });
+    }
+  }
+
+  /** A model that is not saved here any more: the line that saved it. */
+  savedBefore(step, past) {
+    const { file } = past.method(step.from), code = (toLines(past.files.get(file)?.text)[step.line - 1] ?? '').trim(), fileId = this.files.findIndex((one) => one.oldPath === file);
+    return { saved: true, gone: true, type: 'model', label: 'Model, saved', name: shortName(step.model), method: `${step.name}()`, file, line: step.line, code: `-${code}`, note: 'This line was removed.', fileId, unknown: 0 };
   }
 
   at(step) { const { file } = this.linker.method(step.from); return [file, step.line, this.line(file, step.line)]; }
@@ -169,6 +236,7 @@ class FlowBuilder {
       for (const id of services) outcomes(id, cards[id].keys.flatMap((key) => this.stepsOf(key)));
       this.relations([controller, ...services], { cards, columns, place, link });
       this.folds(cards, owners, { controller });
+      this.compareCalls([...(feature.starts ?? [[feature.key, 0]]), ...(feature.middleware?.keys ?? []).map((key) => [key, 0])], cards, links, owners);
     }
 
     const used = columns.map((ids, column) => ({ ids, column })).filter(({ ids }) => ids.length);
