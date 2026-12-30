@@ -1,7 +1,7 @@
 // One project: reads it, answers the screen's questions and refreshes. Knows nothing about VS Code.
 
 const { Index } = require('./code/index');
-const { analyse } = require('./code/features');
+const { analyse, REST_OF_CODE } = require('./code/features');
 const { FlowBuilder } = require('./code/flow');
 const { Explorer } = require('./code/explore');
 const { SCRIPT } = require('./code/linker');
@@ -116,7 +116,7 @@ class Session {
 
   list() {
     const { files, tests, listed, shared, other, changed } = this.model;
-    const groups = new Map();
+    const groups = new Map(), own = new Set(listed.filter((feature) => feature.own).map((feature) => feature.group)), late = (name) => (name === REST_OF_CODE ? 2 : own.has(name) ? 1 : 0); // routes come first
     const method = (key) => { const one = changed.get(key), { owner, name, state, file } = one; one.count ??= count(diffRows(one.oldText, one.newText)); return { id: key, name: name === SCRIPT ? file.path.split('/').at(-1) : owner.startsWith('functions in ') ? `${name}()` : `${shortName(owner)}.${name}()`, state, path: file.path, ...one.count }; };
     const inFeature = new Map();
     for (const [key, by] of this.model.users) for (const { feature, depth } of by) inFeature.set(feature, [...(inFeature.get(feature) ?? []), { key, depth }]);
@@ -124,7 +124,7 @@ class Session {
     return {
       compare: { kind: this.compare.kind, label: this.versions.label, detail: this.versions.detail }, hasGit: this.hasGit, tests,
       files: files.map((file, id) => ({ id, path: file.path, state: file.state, broken: Boolean(file.broken), beside: file.methods.length > 0 && this.parts[id].some((part) => part.key === REST), ...(file.binary ? {} : count(this.rows(file))) })),
-      groups: [...groups].map(([name, features]) => ({ name, features })).sort((a, b) => a.name.localeCompare(b.name)),
+      groups: [...groups].map(([name, features]) => ({ name, features })).sort((a, b) => late(a.name) - late(b.name) || a.name.localeCompare(b.name)),
       shared: shared.map(({ key, features }) => ({ ...method(key), features: features.map(({ id, title, group }) => ({ id, title, group })) })),
       other: other.map(method), otherFiles: files.map((_, id) => id).filter((id) => this.parts[id].some((part) => part.key === REST)), // also what changed beside the methods: no feature shows it
     };
@@ -132,8 +132,7 @@ class Session {
 
   /**
    * Where the project starts: all routes, commands and scheduled jobs, changed or not, by controller. A project without routes starts in its
-   * pages of plain PHP. Not part of the
-   * message for the diagram, because a large project has thousands. A changed one leads to its place in the review.
+   * pages of plain PHP. Not part of the message for the diagram, because a large project has thousands. A changed one leads to its place in the review.
    */
   starts() {
     const { features, routesOf, listed } = this.model, changed = new Set(listed), groups = new Map();
@@ -142,7 +141,7 @@ class Session {
       const feature = features.get(id), address = `${route.verb} ${route.uri}`;
       add(group, { id: changed.has(feature) && feature.route.verb === route.verb && feature.route.uri === route.uri ? id : place, title, address, route: true });
     }
-    for (const feature of features.values()) if (!feature.route && (feature.byItself || !routesOf.size)) add(feature.group, { id: changed.has(feature) ? feature.id : `method ${feature.key}`, title: feature.title, address: feature.subtitle ?? '' });
+    for (const feature of features.values()) if (!feature.route && !feature.own && (feature.byItself || !routesOf.size)) add(feature.group, { id: changed.has(feature) ? feature.id : `method ${feature.key}`, title: feature.title, address: feature.subtitle ?? '' });
     return [...groups].map(([name, starts]) => ({ name, starts: starts.sort((a, b) => a.title.localeCompare(b.title)) })).sort((a, b) => a.name.localeCompare(b.name));
   }
 

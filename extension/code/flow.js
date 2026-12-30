@@ -205,13 +205,13 @@ class FlowBuilder {
         link(entry, id, 'handles', [route.file, route.line, this.line(route.file, route.line)]);
         return { id, name };
       });
-      const start = linker.method(feature.key), controller = place(classOf(feature.key), 1, () => this.card(feature.key), [feature.key]);
+      const keys = feature.keys ?? [feature.key], start = linker.method(feature.key), controller = place(classOf(feature.key), 1, () => this.card(feature.key), keys);
       const signature = [start.file, start.method.line, this.line(start.file, start.method.line)];
       for (const { id } of requests) link(id, controller, 'handles', signature);
       if (!route) this.callers(feature.key, controller, { cards, columns, link });
       else if (!requests.length) link(entry, controller, 'handles', [route.file, route.line, this.line(route.file, route.line)]);
 
-      const steps = this.stepsOf(feature.key), services = [];
+      const steps = keys.flatMap((key) => this.stepsOf(key)), services = [];
       const used = steps.filter((step) => step.kind === 'calls' && this.isMain(step.to, feature.key) && !step.own), names = [...new Set(used.map((step) => classOf(step.to)))];
       const isChanged = new Set(used.filter((step) => this.changed.has(step.to)).map((step) => classOf(step.to))), first = new Set(names.sort((a, b) => isChanged.has(b) - isChanged.has(a)).slice(0, MOST_SERVICES)); // the others stand under the card
       for (const step of used) {

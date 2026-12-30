@@ -1,5 +1,10 @@
 # Changes
 
+## 1.4.0
+
+- **Every changed class can be reviewed as a feature**, also without a route: Filament resources and pages, Livewire components, listeners, jobs, observers, seeders, models, service providers and other code. Clarimap goes up through the callers to where the code starts, and draws it from there.
+- **Clearer words when the list is empty:** it says if only other files, tests, settings or shared code changed, with a button to see them. Before, it could say that no route uses the code although many did.
+
 ## 1.3.0
 
 - **Share:** save a drawing as PNG or SVG, or copy it as Mermaid text for a pull request. It works for every drawing, and nothing leaves your computer.
