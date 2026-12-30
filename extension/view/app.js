@@ -2,6 +2,7 @@
 // id can never lead to another file.
 {
   const { $, el, icon, check, rows, stateDot, numbers, change, changesOf, painter, drawCards, drawChart, drawSequence, viewport } = window.clarimapDraw;
+  const { picture, dots, mermaid } = window.clarimapShare;
   const vscode = acquireVsCodeApi();
   const view = { review: { methods: new Set(), open: [], features: new Set(), notes: [] }, writing: null, version: 0, list: null, pick: null, flow: null, open: new Set(), popup: null, ...vscode.getState() };
   view.open = new Set(); view.past = [];
@@ -31,7 +32,7 @@
           el('h2', { id: 'title', tabindex: -1 }), el('select', { id: 'featureList', hidden: true, 'aria-label': 'Go to a changed feature', onchange: (event) => pick(event.target.value, { stay: true }) }), el('span', { id: 'featureCount' }),
           el('button', { id: 'up', class: 'quiet', hidden: true, onclick: () => pick(view.flow.up) }, 'Folder above'),
           el('label', { id: 'names', hidden: true }, el('input', { type: 'checkbox', id: 'byName', onchange: (event) => { view.names = event.target.checked; request(view.pick); } }), 'Also show files that only name each other'),
-          el('div', { class: 'styles', id: 'styles', role: 'group', 'aria-label': 'Drawing', hidden: true })),
+          el('div', { class: 'styles', id: 'styles', role: 'group', 'aria-label': 'Drawing', hidden: true }), el('button', { id: 'share', popovertarget: 'shareMenu', hidden: true }, 'Share')),
         el('p', { id: 'route' }), el('p', { id: 'note', hidden: true }),
         el('div', { id: 'changes', hidden: true, role: 'group', 'aria-label': 'What changed here' },
           el('button', { id: 'start', class: 'main', onclick: () => { const all = stops(); goTo(all.includes(view.at) ? view.at : all[0], { open: true }); } }),
@@ -43,6 +44,7 @@
           el('span', { class: 'zoom' }, el('button', { id: 'out', 'aria-label': 'Zoom out' }, '−'), el('button', { id: 'fit' }, 'Fit'), el('button', { id: 'in', 'aria-label': 'Zoom in' }, '+')))),
       el('dialog', { id: 'popup', 'aria-labelledby': 'popupTitle' })),
     el('div', { id: 'keyList', popover: 'auto', role: 'group', 'aria-label': 'Keys' }, el('dl', {}, ...[['N, P', 'Next and previous change'], ['Enter', 'Show its code'], ['Tab', 'Next card, arrow or name'], ['Arrow keys', 'Move the drawing'], ['+, −', 'Zoom'], ['0', 'Show everything'], ['Alt and ←', 'Back'], ['Escape', 'Close the window']].flatMap(([key, does]) => [el('dt', {}, key), el('dd', {}, does)]))),
+    el('div', { id: 'shareMenu', popover: 'auto', role: 'group', 'aria-label': 'Share this drawing' }, ...[['png', 'Save as picture (PNG)'], ['svg', 'Save as SVG'], ['mermaid', 'Copy as Mermaid text']].map(([kind, label]) => el('button', { class: 'quiet', 'data-share': kind, onclick: () => share(kind) }, label))),
     el('div', { id: 'memoryInfo', popover: 'auto', role: 'group', 'aria-label': 'Memory' }, el('dl', { id: 'memoryRows' }), el('p', {}, 'VS Code runs all extensions in one process, so the part of Clarimap is an estimate.'),
       el('button', { id: 'freeMemory', onclick: () => ask({ type: 'free' }) }, 'Free the memory'), el('p', {}, 'The drawing stays. Your next click reads the project again.')),
     el('div', { id: 'say', class: 'hidden', role: 'status' }));
@@ -385,6 +387,7 @@
 
   const titleRow = (flow) => {
     styleMenu(flow);
+    $('#share').hidden = !flow;
     enable([[$('#back'), view.past.length > 0], [$('#sideBar'), true]]);
     $('#up').hidden = !flow?.up;
     $('#names').hidden = !flow?.canName; $('#byName').checked = Boolean(view.names);
@@ -449,6 +452,26 @@
     refit ? fit() : look();
     if (kept) keepFocus(kept); else arrived();
   };
+
+  // ---------- share ----------
+  /** The drawing as it stands there, also what is out of sight. */
+  const share = async (kind) => {
+    $('#shareMenu').hidePopover();
+    const { flow } = view, name = [flow.title, styleNow() === 'cards' ? '' : styleNow()].filter(Boolean).join(' ');
+    try {
+      if (kind === 'mermaid') return ask({ type: 'share', kind, text: mermaid(flow, styleNow()) });
+      const legend = [['new', 'New', '.dot.new'], ['changed', 'Changed', '.dot.changed'], ['deleted', 'Deleted', '.dot.deleted'], ['new', 'New call', '.fresh', true]].filter(([, , selector]) => world.querySelector(selector)).map(([one, text, , isLine]) => [rgbText(one), text, isLine]);
+      const drawn = picture(world, { title: flow.title, info: flow.route, ground: rgbText('ground'), ink: rgbText('ink'), soft: rgbText('soft'), legend });
+      ask({ type: 'share', kind, name, text: kind === 'svg' ? drawn.svg : await dots(drawn) });
+    } catch (error) { note(`The picture could not be made: ${error.message}`); }
+  };
+  const rgbText = (name) => `rgb(${rgb(colorOf(name)).join(', ')})`;
+  $('#shareMenu').addEventListener('toggle', (event) => { // under its button
+    if (event.newState !== 'open') return;
+    const { right, bottom } = $('#share').getBoundingClientRect();
+    Object.assign($('#shareMenu').style, { top: `${bottom + 6}px`, right: `${Math.max(8, document.documentElement.clientWidth - right)}px` });
+    $('#shareMenu button').focus({ preventScroll: true });
+  });
 
   // ---------- what is shown ----------
   const request = (id) => (id in pages ? showPage() : ask({ ...(isPlace(id) ? { type: 'explore', id, names: Boolean(view.names) } : { type: 'feature', id }), all: [...view.all] }));

@@ -261,6 +261,10 @@ nav button span:first-child { overflow-wrap: anywhere; }
 .bend { height: 14px; }
 .title .names { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .title .styles { margin-left: auto; }
+#share { margin-left: 8px; } .styles[hidden] + #share { margin-left: auto; }
+#shareMenu { position: fixed; inset: auto; margin: 0; padding: 6px; background: var(--card); color: var(--ink); border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 12px 40px rgb(0 0 0 / .4); }
+#shareMenu:popover-open { display: grid; }
+#shareMenu button { text-align: left; color: var(--ink); }
 .arrow { width: 32px; height: 32px; padding: 0; font-size: 18px; line-height: 1; }
 .stepped #route, .stepped #note { padding-left: 91px; }
 .stepped #featureList { field-sizing: content; max-width: min(640px, 100%); padding: 1px 4px; background: none; font-size: 21px; font-weight: 700; }

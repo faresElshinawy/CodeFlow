@@ -2,7 +2,7 @@
   "name": "code-clarimap",
   "displayName": "Code Clarimap",
   "description": "Your PHP and Laravel code, made clear. See how it works together as a map, flowchart or sequence, and review your Git changes on it.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publisher": "faresElshinawy",
   "license": "MIT",
   "repository": {
