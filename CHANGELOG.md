@@ -1,5 +1,11 @@
 # Changes
 
+## 1.1.0
+
+- **New and removed calls.** A green arrow leads to code that this feature did not reach before. A call that is gone stands crossed out under the card that used to make it. Code that only moved to another place is not marked.
+- **New calls to unchanged code** are no longer hidden among the unchanged steps.
+- **The code beside the diagram**, if you want it. The button next to ✕ in the code window moves it there and back. The window over the diagram stays the default.
+
 ## 1.0.1
 
 - **Route files show their routes.** The card says "40 routes", not "0 methods". A click lists them, and a click on one shows its flow.

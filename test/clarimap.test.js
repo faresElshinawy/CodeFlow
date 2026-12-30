@@ -99,7 +99,7 @@ test('the feature has the expected cards, lines and folded steps', async () => {
   assert.deepEqual(flow.links.map((link) => link.kind), ['handles', 'handles', 'calls', 'answers', 'saves', 'queues', 'triggers']);
   const service = flow.cards['app\\services\\orderservice'];
   assert.deepEqual([service.state, service.added, service.removed, service.via], ['changed', 5, 1, 'Orders']);
-  assert.ok(service.folds.includes('app\\services\\pricemap::price'));
+  assert.ok(service.called.includes('app\\services\\pricemap::price') && !service.folds.includes('app\\services\\pricemap::price'), 'a new call is no unchanged step');
 });
 
 test('removed code is shown under the card that used it', async () => {
@@ -993,4 +993,66 @@ test('after the memory was given back, "ready" waits for the next read', async (
   one.refresh(0);
   await one.ready;
   assert.ok(one.explorer.find('app/Services/OrderService.php', 1));
+});
+
+// ---------- new and gone calls ----------
+const CALLS_BEFORE = {
+  'composer.json': '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }',
+  'routes/web.php': "<?php\nuse Illuminate\\Support\\Facades\\Route;\nRoute::post('pay', [\\App\\Http\\Controllers\\PayController::class, 'pay']);\n",
+  'app/Http/Controllers/PayController.php': '<?php\nnamespace App\\Http\\Controllers;\nclass PayController { public function __construct(private \\App\\Services\\PayService $service) {}\n    public function pay() { return $this->service->pay(new \\App\\Models\\Bill()); }\n}',
+  'app/Services/BaseService.php': '<?php\nnamespace App\\Services;\nabstract class BaseService { public function __construct(protected AuditService $audit, protected MailService $mail, protected StockService $stock, protected BankService $bank) {} }',
+  'app/Services/PayService.php': `<?php
+namespace App\\Services;
+use App\\Models\\Bill;
+class PayService extends BaseService {
+    public function pay(Bill $bill) {
+        $this->audit->note();
+        $this->mail->tell();
+        $this->old->guess();
+        $bill->delete();
+        return $this->bank->book();
+    }
+    private function helper() {}
+}`,
+  ...Object.fromEntries([['Audit', 'note'], ['Mail', 'tell'], ['Stock', 'count'], ['Bank', 'book']].map(([name, method]) => [`app/Services/${name}Service.php`, `<?php\nnamespace App\\Services;\nclass ${name}Service { public function ${method}() {} public function guess() {} }`])),
+  'app/Models/Bill.php': '<?php\nnamespace App\\Models;\nclass Bill extends \\Illuminate\\Database\\Eloquent\\Model {}',
+};
+const callsAfter = async (files) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'clarimap-calls-'));
+  test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  git(folder, 'init', '-q'); write(folder, CALLS_BEFORE); git(folder, 'add', '-A'); git(folder, 'commit', '-qm', 'before'); write(folder, files);
+  const { flow } = await read(folder), { cards, links } = flow('Pay pay'), card = cards['app\\services\\payservice'], name = (id) => `${cards[id].name}.${cards[id].method}`;
+  return { cards, fresh: links.filter((link) => link.fresh).map((link) => `${cards[link.from].name} > ${name(link.to)}`).sort(), called: (card.called ?? []).map(name), lost: (card.lost ?? []).map(name).sort(), card };
+};
+const service = (body, more = '') => ({ 'app/Services/PayService.php': CALLS_BEFORE['app/Services/PayService.php'].replace(/\n        \$this->audit[\s\S]*?book\(\);\n/, `\n${body}\n`).replace('    private function helper() {}', more || '    private function helper() {}') });
+
+test('a call that the change added is new, one that it removed is gone', async () => {
+  const { fresh, lost } = await callsAfter(service('        $this->audit->note();\n        $this->stock->count();\n        return $this->bank->book();'));
+  assert.deepEqual(fresh, ['PayService > StockService.count()']);
+  assert.deepEqual(lost, ['Bill.delete()', 'MailService.tell()']);
+});
+
+test('lines that only moved are neither new nor gone', async () => {
+  const same = '        $this->audit->note();\n        $this->mail->tell();\n        $bill->delete();\n        return $this->bank->book();';
+  for (const files of [
+    service(`        // a comment\n${same.replace('        $this->audit->note();\n', '').replace('        return', '        $this->audit->note();\n        return')}`), // another order
+    service('        return $this->inner($bill);', `    private function inner(Bill $bill) {\n${same}\n    }`), // into a helper of the class
+    { ...service('        return $this->inner($bill);'), 'app/Services/BaseService.php': CALLS_BEFORE['app/Services/BaseService.php'].replace(/ \}$/, ` protected function inner(\\App\\Models\\Bill $bill) {\n${same}\n } }`) }, // into the parent
+    { ...service('        return app(PayStep::class)->run($bill);'), 'app/Services/PayStep.php': `<?php\nnamespace App\\Services;\nclass PayStep extends BaseService { public function run(\\App\\Models\\Bill $bill) {\n${same}\n} }` }, // into a class of its own
+  ]) {
+    const { fresh, lost, called } = await callsAfter(files);
+    assert.deepEqual(lost, []); assert.deepEqual(called, []);
+    assert.ok(fresh.every((one) => / PayStep\.run/.test(one)), fresh.join());
+  }
+});
+
+test('a call is not called new when only its type became known', async () => {
+  const { fresh, called } = await callsAfter(service('        $this->audit->note();\n        $this->mail->tell();\n        $this->stock->guess();\n        $bill->delete();\n        return $this->bank->book();'));
+  assert.deepEqual([fresh, called], [[], []]);
+});
+
+test('the line of a model that is not saved any more is shown as it was', async () => {
+  const { cards, card } = await callsAfter(service('        return $this->bank->book();')), bill = cards[card.lost.find((id) => /Bill/.test(id))];
+  assert.deepEqual([bill.code, bill.file, bill.line, bill.gone], ['-$bill->delete();', 'app/Services/PayService.php', 9, true]);
+  assert.deepEqual([bill.note, bill.fileId >= 0], ['This line was removed.', true]);
 });

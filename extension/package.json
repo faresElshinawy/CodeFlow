@@ -2,7 +2,7 @@
   "name": "code-clarimap",
   "displayName": "Code Clarimap",
   "description": "Your PHP and Laravel code, made clear. See how it works together as a map, flowchart or sequence, and review your Git changes on it.",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "publisher": "faresElshinawy",
   "license": "MIT",
   "repository": {
@@ -485,6 +485,20 @@
           "default": "",
           "scope": "machine",
           "markdownDescription": "The PHP program that reads your code, version 8.1 or newer. Empty: `php` from your PATH. Can only be set in your user settings."
+        },
+        "clarimap.codeWindow": {
+          "type": "string",
+          "enum": [
+            "over",
+            "beside"
+          ],
+          "enumDescriptions": [
+            "In a window over the diagram",
+            "In the right half, so that the diagram stays visible. A narrow diagram shows it over the diagram"
+          ],
+          "default": "over",
+          "scope": "application",
+          "description": "Where Clarimap shows the code of a card."
         },
         "clarimap.colors": {
           "type": "object",

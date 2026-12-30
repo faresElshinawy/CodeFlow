@@ -237,7 +237,7 @@ class Session {
     const found = card !== undefined ? this.model && this.cardOf(String(card)) : null;
     const line = link !== undefined ? this.flow?.links[link]?.at[at] : null;
     if (found?.folder) return null;
-    if (found) return { path: found.file, line: found.line, change: this.model.files[found.fileId] };
+    if (found) return { path: found.file, line: found.line, change: this.model.files[found.fileId], ...(found.saved && found.gone && { old: true }) }; // a line that was removed is only in the old file
     if (line) return { path: line[0], line: line[1], change: this.model.files.find((one) => one.path === line[0]) };
     const change = version === this.turn ? this.model?.files[file] : null;
     return change ? { path: change.path, line: 1, change } : null;

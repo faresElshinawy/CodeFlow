@@ -81,7 +81,7 @@ window.clarimapDraw = (() => {
     Object.assign(world.style, { width: `${x - gapX}px`, height: `${bottom - top}px` });
   };
 
-  const wire = (from, to, { dashed, label, onclick, title, between = [], bends = [] }) => {
+  const wire = (from, to, { dashed, fresh, label, onclick, title, between = [], bends = [] }) => {
     const a = { x: from.offsetLeft, y: from.offsetTop, w: $('.card', from).offsetWidth, h: $('.card', from).offsetHeight, all: from.offsetHeight };
     const b = { x: to.offsetLeft, y: to.offsetTop, w: $('.card', to).offsetWidth, h: $('.card', to).offsetHeight };
     let d, head, text;
@@ -115,7 +115,7 @@ window.clarimapDraw = (() => {
       head = `M${x2 - 10} ${y2 - 6}v12L${x2} ${y2}z`;
     }
     const open = onclick && { onclick, tabindex: 0, role: 'button', 'aria-label': title, onkeydown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onclick(); } } };
-    return svg('g', { class: 'wire', ...open }, svg('path', { class: `link ${dashed ? 'dashed' : ''}`, d }), svg('path', { class: 'head', d: head }),
+    return svg('g', { class: `wire ${fresh ? 'fresh' : ''}`, ...open }, svg('path', { class: `link ${dashed ? 'dashed' : ''}`, d }), svg('path', { class: 'head', d: head }),
       label && svg('text', { x: text[0], y: text[1], 'text-anchor': text[2] }, label), onclick && svg('path', { class: 'hit', d }));
   };
 
@@ -133,8 +133,9 @@ window.clarimapDraw = (() => {
   };
 
   /** One step as a single line: under a card, or in a branch of the flowchart. */
-  const rowOf = (flow, id, on) => {
+  const rowOf = (flow, id, on, call) => {
     const card = flow.cards[id], found = change(card), badge = found && on.badge?.(id), name = card.whole || card.type === 'script' ? card.name : `${card.name}.${card.method}`;
+    if (call) return el('button', { [call === 'gone' ? 'data-gone' : 'data-row']: id, 'data-vscode-context': on.context?.(card, id), class: `call-${call}`, style: tone(card.type), 'aria-label': `${name}, ${call === 'gone' ? 'not called any more' : 'new call'}`, onclick: () => on.card(id) }, el('span', { class: 'kindbar' }), el('span', { class: 'said' }, name), el('span', { class: 'end' }, call === 'gone' ? 'gone' : 'new call'));
     return el('button', { 'data-row': id, 'data-vscode-context': on.context?.(card, id), class: found ? `is-${found.state}` : null, style: tone(card.type), 'aria-label': [name, found && `${found.state}, ${found.added} lines added, ${found.removed} removed`, badge && (badge.getAttribute('aria-label') ?? badge.title)].filter(Boolean).join(', '), onclick: () => on.card(id) },
       el('span', { class: 'kindbar' }), found && stateDot(found.state), name, found && el('span', { class: 'end' }, ...numbers(found.added, found.removed), badge));
   };
@@ -155,12 +156,20 @@ window.clarimapDraw = (() => {
         open && el('div', { class: 'folded' }, ...ids.map(row), more > 0 && moreButton(on, all, `Show ${more} more`, name)),
       ];
     };
+    /** Calls that the change added or removed, one per row. More than a few are folded. */
+    const calls = (name, ids, call, one, many = `${one}s`) => {
+      const rest = ids.slice(MOST_CHANGES), open = on.open.has(name), shown = open ? ids : ids.slice(0, MOST_CHANGES);
+      return [ids.length > 0 && el('div', { class: 'folded touched' }, ...shown.map((id) => rowOf(flow, id, on, call))),
+        rest.length > 0 && el('button', { class: 'fold', 'data-fold': name, 'aria-expanded': String(open), onclick: () => on.fold(name) }, open ? `Show fewer ${many}` : `+${rest.length} more ${rest.length === 1 ? one : many}`)];
+    };
     /** Changed steps always stand open: they are what one is looking for. Only the others are folded. */
     const steps = (id, card) => {
+      const lost = card.lost ?? [], called = card.called ?? [];
       const folds = card.folds ?? [], touched = [...folds.filter((one) => change(flow.cards[one])), ...(card.deep ?? [])], same = folds.filter((one) => !change(flow.cards[one]));
       const count = same.length + (card.more ?? 0), name = count === 1 ? card.foldName : card.foldPlural ?? `${card.foldName}s`, rest = touched.slice(MOST_CHANGES);
       return [
         touched.length > 0 && el('div', { class: 'folded touched' }, ...touched.slice(0, MOST_CHANGES).map(row)),
+        ...calls(`${id} called`, called, 'new', 'new call'), ...calls(`${id} lost`, lost, 'gone', 'call that is gone', 'calls that are gone'),
         ...fold(`${id} changes`, rest, `+${rest.length} more ${rest.length === 1 ? 'change' : 'changes'}`, 'Hide more changes'),
         ...fold(id, same, `+${count} unchanged ${name}`, `Hide unchanged ${name}`, card.more),
       ];
@@ -184,7 +193,7 @@ window.clarimapDraw = (() => {
     place(world, nodes, flow.columns, flow.middle, flow.labels || flow.links.some((link) => link.label) ? 96 : 58, flow.labels || flow.close ? 24 : 44);
     const cards = new Map([...nodes].filter(([id]) => flow.cards[id]));
     lightUp(world, cards, flow.links.map((link) => {
-      const line = wire(nodes.get(link.from), nodes.get(link.to), { dashed: ['queues', 'triggers'].includes(link.kind), onclick: () => on.link(link), title: `${flow.cards[link.from].name} ${link.kind} ${flow.cards[link.to].name}`, between: link.bends ? [] : [...cards.values()], bends: link.bends?.map((id) => nodes.get(id)), label: link.label });
+      const line = wire(nodes.get(link.from), nodes.get(link.to), { dashed: ['queues', 'triggers'].includes(link.kind), fresh: link.fresh, onclick: () => on.link(link), title: `${flow.cards[link.from].name} ${link.kind} ${flow.cards[link.to].name}${link.fresh ? ', new call' : ''}`, between: link.bends ? [] : [...cards.values()], bends: link.bends?.map((id) => nodes.get(id)), label: link.label });
       lines.append(line);
       return [line, link.from, link.to];
     }));

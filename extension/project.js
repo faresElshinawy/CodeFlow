@@ -119,8 +119,9 @@ async function openProject(context, folder, sideBar) {
     if (message.type === 'memory') return session.answer(message);
     if (message.type === 'free') return session.free();
     if (message.type === 'style') return ['cards', 'flowchart', 'sequence'].includes(message.style) ? store.update('style', message.style) : undefined;
-    if (message.type === 'ready') { project.panel?.webview.postMessage({ type: 'style', style: store.get('style', 'cards') }); project.sendColors(); project.sendSideBar(); project.panelReady(); return session.refresh(0); }
+    if (message.type === 'ready') { project.panel?.webview.postMessage({ type: 'style', style: store.get('style', 'cards') }); project.sendColors(); project.sendCodeWindow(); project.sendSideBar(); project.panelReady(); return session.refresh(0); }
     if (message.type === 'colors') return vscode.workspace.getConfiguration('clarimap').update('colors', cleanColors(message.colors), vscode.ConfigurationTarget.Global);
+    if (message.type === 'codeWindow') return vscode.workspace.getConfiguration('clarimap').update('codeWindow', message.beside === true ? 'beside' : undefined, vscode.ConfigurationTarget.Global);
     if (message.type === 'picked') return sideBar.select(message.id);
     if (message.type === 'sideBar') return project.showSideBar(!sideBar.visible);
     if (message.type === 'refresh') return session.refresh(0);
@@ -146,6 +147,9 @@ async function openProject(context, folder, sideBar) {
     copy: (text) => vscode.env.clipboard.writeText(text),
 
     sendColors() { project.panel?.webview.postMessage({ type: 'colors', colors: cleanColors(vscode.workspace.getConfiguration('clarimap').get('colors')) }); },
+
+    /** Where the code stands is a setting of the user: over the diagram, or beside it. */
+    sendCodeWindow() { project.panel?.webview.postMessage({ type: 'codeWindow', beside: vscode.workspace.getConfiguration('clarimap').get('codeWindow') === 'beside' }); },
 
     /** The button in the diagram says what it will do: show the side bar, or hide it. */
     sendSideBar() { project.panel?.webview.postMessage({ type: 'sideBar', on: sideBar.visible }); },
@@ -208,6 +212,7 @@ async function openProject(context, folder, sideBar) {
   if (git) watched.push(git.onDidOpenRepository(follow));
   watched.push(vscode.workspace.onDidChangeConfiguration((event) => {
     if (event.affectsConfiguration('clarimap.colors')) project.sendColors();
+    if (event.affectsConfiguration('clarimap.codeWindow')) project.sendCodeWindow();
     if (!event.affectsConfiguration('clarimap.phpPath') && !event.affectsConfiguration('clarimap.exclude', folder.uri)) return;
     session.index.exclude = excluded();
     session.index.php = vscode.workspace.getConfiguration('clarimap').get('phpPath') || 'php';

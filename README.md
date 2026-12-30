@@ -32,6 +32,8 @@ You need VS Code 1.90 or newer, Git, and PHP 8.1 or newer. If PHP is not in your
 
 ![The window with one change](docs/change.png)
 
+The window stands over the diagram. If you would rather see both at once, click the small button next to ✕: the code moves to the right half, and the diagram stays usable. A second click moves it back. Clarimap remembers your choice in the setting `clarimap.codeWindow`.
+
 ### Move around without opening the code
 
 - **‹** and **›** beside "Change 2 of 6" go from change to change. The diagram moves to the changed card and marks it. N and P do the same, and Enter then opens the code.
@@ -60,8 +62,11 @@ This works for code of your own project. Names from Laravel or other packages, a
 |---|---|
 | A card with a yellow outline | This method changed. Green is new, red is deleted |
 | Small rows under a card | Changed code that this card uses |
+| "new call" in a row | The change calls this code, which did not change itself. This feature did not reach it before |
+| A crossed-out name | This call is gone: the feature does not reach that code any more |
 | "+3 unchanged steps" | More code that it uses, without changes. Click to see it |
 | An arrow | One uses the other. Click it to see the lines of code |
+| A green arrow | A new call: this feature did not reach that code before. Code that only moved to another place is not marked |
 | A dashed arrow | It runs later or on its own, such as a job or a listener |
 | A word on an arrow | What it is, when it is more than a call: "filled by", "makes", "extends", "runs" |
 
