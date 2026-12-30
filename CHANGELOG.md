@@ -1,5 +1,12 @@
 # Changes
 
+## 1.0.1
+
+- **Route files show their routes.** The card says "40 routes", not "0 methods". A click lists them, and a click on one shows its flow.
+- **Route files are connected** to the controllers their routes lead to.
+- **Right-click "Observe in Clarimap"** on a file or folder in the Explorer, on the tab of a file, in the code, and on a changed file in Source Control. On a route, it shows the flow of that route.
+- Fixed: a right-click did nothing when Clarimap had been closed for ten minutes and had given its memory back.
+
 ## 1.0.0
 
 The first version in the Marketplace, with a new name: Code Clarimap. It was called Code Flow before.

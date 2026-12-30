@@ -161,12 +161,14 @@ The menu at the top of the diagram says what you are looking at. Choose:
 
 | To draw | Do this |
 |---|---|
-| A folder or file | Right-click it in the Explorer and choose **Clarimap: show how this works together** |
-| A method | Right-click inside it in the editor and choose **Clarimap: show how this method works** |
+| A folder | Right-click it in the Explorer and choose **Observe in Clarimap** |
+| A file | The same, in the Explorer, on its tab, or in the list of changes of Source Control |
+| A method or a route | Right-click inside it in the code and choose **Observe in Clarimap** |
 | Something you search for | Click **Draw a folder or file…** at the top of the diagram |
 
 - **A folder** shows its files and how they use each other. A large one shows its subfolders as blocks. Click a block to go in.
 - **A file** stands in the middle, with who uses it on the left and what it uses on the right.
+- **A route file** says how many routes it has. Click its card for the list, and click a route to see its flow.
 - **A method** shows who calls it on the left and what it does on the right.
 
 Right-click a card or an item of the list for more: open the file or the diff, show its flow, mark it as reviewed, or copy its path.
@@ -239,8 +241,8 @@ A drawing starts short, so that you can read it. Nothing is left out for good: *
 To install it from the source, you also need Python 3:
 
 ```bash
-git clone https://github.com/faresElshinawy/CodeFlow.git
-cd CodeFlow
+git clone https://github.com/faresElshinawy/code-clarimap.git
+cd code-clarimap
 python pack.py
 code --install-extension code-clarimap.vsix --force
 ```

@@ -122,6 +122,7 @@ function analyse(world, changes) {
   const byShortName = new Map();
   for (const found of linker.classes.values()) { const name = shortName(found.name).toLowerCase(); byShortName.set(name, [...(byShortName.get(name) ?? []), found]); }
   const all = routes(world.now, linker.paths).map((route) => ({ ...route, controller: controllerOf(route, linker, byShortName) })), features = new Map();
+  const routesOf = new Map(); // file -> all its routes, also those that lead to a method that another route has too
   // Two controllers may share their short name: then the folder tells them apart.
   const named = new Map();
   for (const { controller } of all) if (controller) named.set(shortName(controller), (named.get(shortName(controller)) ?? new Set()).add(controller.toLowerCase()));
@@ -133,10 +134,11 @@ function analyse(world, changes) {
   for (const route of all) {
     const key = route.controller && route.method ? linker.find(route.controller, route.method) : null;
     const id = key ?? `${route.verb} ${route.uri}`;
-    if (features.has(id)) continue;
     const starts = key ? [[key, 0], ...linker.requests(key).flatMap((request) => request.methods.map((method) => [method, 1]))] : [];
     const middleware = linker.middleware([...route.middleware, ...(key ? linker.ownMiddleware(key) : [])]);
-    features.set(id, { id, key, route, title: titleOf(route), group: groupOf(route.controller), missing: Boolean(route.controller && !key && linker.ownsAll(route.controller)), starts, middleware });
+    const feature = { id, key, route, title: titleOf(route), group: groupOf(route.controller), missing: Boolean(route.controller && !key && linker.ownsAll(route.controller)), starts, middleware };
+    if (!features.has(id)) features.set(id, feature);
+    routesOf.set(route.file, [...(routesOf.get(route.file) ?? []), { ...feature, place: `route ${route.verb} ${route.uri} in ${route.file}` }]);
   }
   // Commands and scheduled jobs start by themselves.
   const later = schedule(world.now, linker);
@@ -178,7 +180,7 @@ function analyse(world, changes) {
   const helpers = new Set([...classUse].filter(([, uses]) => routed >= 10 && uses > routed / 2).map(([name]) => name));
 
   linker.stepsOf.clear(); linker.found.clear(); // all steps were needed to follow the features. A drawing needs few, and they are found again quickly
-  return { users, linker, before, past, files, tests: changes.length - files.length, changed, features, listed: [...listed], shared: shared.sort((a, b) => b.features.length - a.features.length), other, otherFiles: files.filter((file) => !file.methods.length), helpers };
+  return { routesOf, users, linker, before, past, files, tests: changes.length - files.length, changed, features, listed: [...listed], shared: shared.sort((a, b) => b.features.length - a.features.length), other, otherFiles: files.filter((file) => !file.methods.length), helpers };
 }
 
 module.exports = { analyse, routes, words, shortName };

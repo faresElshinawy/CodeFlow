@@ -215,6 +215,9 @@ button.sign:hover { background: var(--accent); color: var(--on-accent, #fff); }
 .at button { width: 100%; text-align: left; background: var(--ground); padding: 9px 13px; }
 .at code { display: block; font: 13px Consolas, monospace; overflow-wrap: anywhere; }
 .at small { font-size: 13px; color: var(--accent); }
+.at .missing { color: var(--deleted); }
+.at b { display: block; margin-bottom: 2px; font-weight: 600; }
+.at b + code { color: var(--soft); }
 #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); max-width: calc(100vw - 32px); background: var(--ink); color: var(--ground); border-radius: 9px; padding: 9px 16px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 #toast.show { opacity: 1; }
 
@@ -254,7 +257,7 @@ nav button span:first-child { overflow-wrap: anywhere; }
 #featureList option, #featureList optgroup { background: var(--card); color: var(--ink); font-size: 14px; font-weight: 400; }
 #names input { accent-color: var(--accent); }
 #names { display: flex; align-items: center; gap: 7px; color: var(--soft); }
-.at code .dot { margin-right: 4px; }
+.at code .dot { margin-right: 4px; } .at b .dot { margin-right: 7px; }
 
 .actions button:disabled { opacity: .5; }
 nav .tick, #page .tick { width: 15px; height: 15px; margin-left: 0; flex: none; }

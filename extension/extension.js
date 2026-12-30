@@ -23,15 +23,17 @@ function activate(context) {
 
   const need = async (uri) => (await project(uri)) ?? void vscode.window.showInformationMessage('Open a project folder first, then use Clarimap.');
 
-  /** Draws a place in the project, once the project was read. */
-  const draw = async (uri, line) => {
-    const found = uri && await need(uri);
+  /** Draws a place in the project, once the project was read. @param what a file or folder, or a changed file of Source Control */
+  const draw = async (what, line) => {
+    const uri = what?.resourceUri ?? what, found = uri && await need(uri);
     if (!found) return;
     found.look();
     await Promise.all([found.show(), found.session.ready]);
     const place = path.relative(found.root, uri.fsPath).split(path.sep).join('/'), id = found.session.explorer.find(place, line);
     if (id) return found.go({ id });
-    vscode.window.showInformationMessage(`Clarimap has nothing to draw for ${place || 'the project folder'}. It knows the PHP files in the folders of composer.json, and the routes.`);
+    const file = found.session.model.files.findIndex((one) => one.path === place || one.oldPath === place);
+    if (file >= 0) return found.go({ id: 'files', file }); // it was deleted, or it is not PHP: then there is only its change to show
+    vscode.window.showInformationMessage(`Clarimap has nothing to draw for ${place || 'the project folder'}. It draws PHP files and the folders they are in.`);
   };
 
   const deleteAll = async () => {
@@ -49,7 +51,8 @@ function activate(context) {
   const editor = () => vscode.window.activeTextEditor;
   const commands = {
     show: async () => { const found = await need(); if (found) { await vscode.commands.executeCommand('clarimap.list.focus', { preserveFocus: true }); await found.show(); found.panel?.reveal(); } },
-    showPlace: (uri) => draw(uri ?? editor()?.document.uri),
+    showPlace: (what) => draw(what ?? editor()?.document.uri),
+    showFile: () => draw(editor()?.document.uri),
     showMethod: () => draw(editor()?.document.uri, (editor()?.selection.active.line ?? 0) + 1),
     choose: async () => { const found = await need(); if (found) await choose(found); },
     pick: async (what) => { const found = await need(); if (found) await (what.note ? found.receive({ type: 'open', note: what.note }) : found.go(what)); },

@@ -29,8 +29,11 @@ class Session {
     this.ticks = new Ticks(store);
     this.notes = new Notes(store);
     this.onNotes = () => {};
-    this.ready = new Promise((resolve) => { this.isReady = resolve; });
+    this.unread();
   }
+
+  /** `ready` waits until the project was read. */
+  unread() { this.ready = new Promise((resolve) => { this.isReady = resolve; }); }
 
   /**
    * Waits for a quiet moment, but never longer than `longest`: something may be changing all the time.
@@ -60,6 +63,7 @@ class Session {
     if (!this.model) return;
     this.freed = { turn: this.turn, files: this.model.files.map((file) => file.path) };
     this.index.clear();
+    this.unread();
     Object.assign(this, { model: null, builder: null, explorer: null, flow: null });
     this.send(this.memory());
   }

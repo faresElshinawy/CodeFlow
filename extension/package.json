@@ -2,16 +2,16 @@
   "name": "code-clarimap",
   "displayName": "Code Clarimap",
   "description": "Your PHP and Laravel code, made clear. See how it works together as a map, flowchart or sequence, and review your Git changes on it.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "faresElshinawy",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/faresElshinawy/CodeFlow.git"
+    "url": "https://github.com/faresElshinawy/code-clarimap.git"
   },
-  "homepage": "https://github.com/faresElshinawy/CodeFlow#readme",
+  "homepage": "https://github.com/faresElshinawy/code-clarimap#readme",
   "bugs": {
-    "url": "https://github.com/faresElshinawy/CodeFlow/issues"
+    "url": "https://github.com/faresElshinawy/code-clarimap/issues"
   },
   "engines": {
     "vscode": "^1.90.0"
@@ -178,11 +178,15 @@
       },
       {
         "command": "clarimap.showPlace",
-        "title": "Clarimap: show how this works together"
+        "title": "Observe in Clarimap"
       },
       {
         "command": "clarimap.showMethod",
-        "title": "Clarimap: show how this method works"
+        "title": "Observe in Clarimap"
+      },
+      {
+        "command": "clarimap.showFile",
+        "title": "Observe the whole file in Clarimap"
       },
       {
         "command": "clarimap.saveNote",
@@ -292,6 +296,20 @@
           "group": "navigation"
         }
       ],
+      "scm/resourceState/context": [
+        {
+          "command": "clarimap.showPlace",
+          "when": "scmProvider == git",
+          "group": "navigation@90"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "clarimap.showPlace",
+          "when": "resourceScheme == file && resourceExtname == .php",
+          "group": "2_files@90"
+        }
+      ],
       "explorer/context": [
         {
           "command": "clarimap.showPlace",
@@ -309,6 +327,10 @@
       "commandPalette": [
         {
           "command": "clarimap.showPlace",
+          "when": "false"
+        },
+        {
+          "command": "clarimap.showFile",
           "when": "editorLangId == php"
         },
         {
