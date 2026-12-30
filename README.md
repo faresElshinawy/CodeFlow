@@ -119,6 +119,15 @@ The sequence diagram keeps to the main path: the controller, its services, and w
 
 **All changed files** has two views as well: a list, and a map of the changed folders and how they use each other.
 
+### Share a drawing
+
+Click **Share** at the top right:
+
+- **Save as picture (PNG)** or **Save as SVG**: the whole drawing, also what is out of sight, in the colors of your theme.
+- **Copy as Mermaid text**: paste it into a pull request, an issue or a README between ` ```mermaid ` and ` ``` `, and GitHub draws it.
+
+A picture shows names of your classes and routes, but no code. What you have ticked is not in it.
+
 ### The list in the side bar
 
 | Section | What is in it |

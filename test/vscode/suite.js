@@ -236,6 +236,18 @@ exports.run = async () => {
     await receive({ type: 'codeWindow', beside: false });
     assert.equal(config().inspect('codeWindow').globalValue, undefined, 'back to the default, nothing stays in the settings');
   });
+  await step('a picture is saved where the user says, and the text is copied', async () => {
+    let copied; current().copy = async (text) => { copied = text; };
+    const project = current(), { where } = project, places = [], target = (name) => vscode.Uri.file(path.join(root, '..', name));
+    project.where = async (start, kind) => { places.push([path.basename(start.fsPath), kind]); return target(`saved.${kind}`); };
+    await receive({ type: 'share', kind: 'svg', name: 'Cancel/order: ä?', text: '<svg/>' }); await receive({ type: 'share', kind: 'png', name: '../..', text: Buffer.from('dots').toString('base64') });
+    assert.deepEqual(places, [['Cancel order ä.svg', 'svg'], ['Clarimap.png', 'png']]);
+    assert.equal(read(target('saved.svg').fsPath), '<svg/>'); assert.equal(read(target('saved.png').fsPath), 'dots');
+    project.where = async () => undefined; await receive({ type: 'share', kind: 'svg', name: 'x', text: 'new' }); assert.equal(read(target('saved.svg').fsPath), '<svg/>', 'cancelled');
+    await receive({ type: 'share', kind: 'exe', name: 'x', text: 'new' });
+    await receive({ type: 'share', kind: 'mermaid', text: 'flowchart LR' }); assert.equal(copied, 'flowchart LR');
+    project.where = where; await vscode.commands.executeCommand('notifications.clearAll');
+  });
   await step('delete all asks, and deletes what was chosen', async () => {
     await receive({ type: 'tick', file: file('docs/orders.yaml'), version: session.turn, on: true });
     const answer = (what) => { current().choice = async (...question) => { asked.push(question.join(' ')); return what; }; return vscode.commands.executeCommand('clarimap.deleteAll'); };
@@ -312,9 +324,9 @@ exports.run = async () => {
     assert.ok(session.model.files.length);
   });
   await step('closing the search box changes nothing', async () => {
-    const { turn } = session, chosen = current().compare('commit');
+    const { compare } = session, chosen = current().compare('commit'); // Git may report the new branch just now, so a refresh proves nothing
     await new Promise((resolve) => setTimeout(resolve, 700)); await vscode.commands.executeCommand('workbench.action.closeQuickOpen'); await chosen;
-    assert.equal(session.turn, turn);
+    assert.equal(session.compare, compare);
     await receive({ type: 'from', id: 'now' }); await until('now', () => !session.versions.to);
   });
   if (process.env.CLARIMAP_HOLD) { // for pictures: stay open until the file is there

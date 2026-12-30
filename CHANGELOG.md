@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.0
+
+- **Share:** save a drawing as PNG or SVG, or copy it as Mermaid text for a pull request. It works for every drawing, and nothing leaves your computer.
+
 ## 1.2.0
 
 - **All routes** in the side bar, changed or not, by controller, with commands and scheduled jobs. The search finds a route by its name, address or controller.

@@ -1152,3 +1152,23 @@ test('commands and scheduled jobs are starting points too, pages of plain PHP on
   const list = one.starts().flatMap(({ name, starts }) => starts.map((start) => ({ ...start, name })));
   for (const start of list) { one.answer({ type: /^(method|route) /.test(start.id) ? 'explore' : 'feature', id: start.id }); assert.ok(sent.at(-1).flow, start.id); }
 });
+
+// ---------- share ----------
+const shareTools = () => { globalThis.window ??= {}; require('../extension/view/draw.js'); require('../extension/view/share.js'); return window.clarimapShare; };
+
+test('the Mermaid text of a feature has its parts, its changes and its new calls', async () => {
+  const { flow } = await result, text = shareTools().mermaid(flow('Cancel order'), 'cards');
+  assert.match(text, /^---\ntitle: "Cancel order: PUT \/api\/orders\/\{order\}\/cancel"\n---\nflowchart LR\n/);
+  assert.match(text, /n3\["Service<br>OrderService\.cancel\(\)<br>through Orders<br>changed \+5 −1<br>deleted: OldMath\.half\(\)<br>new call: PriceMap\.price\(\)/);
+  assert.match(text, /-\.-> /); assert.match(text, /linkStyle [\d,]+ stroke/); assert.match(text, /classDef changed/); assert.doesNotMatch(text, /classDef stop/);
+});
+
+test('signs that Mermaid reads as its own are written as numbers, and branches join again', () => {
+  const card = { type: 'service', name: 'Pay', method: 'run()', code: ' x' }, flow = { title: 'A "b"', route: '', cards: { a: card }, chart: [{ start: 'GET /{id}' }, { ask: '$a["x"] > 1 && $b < 2; # | `y`', rows: [{ card: 'a' }] }, { ask: 'empty($c)', yes: 'throws Bad("no")', bad: true, rows: [] }, { loop: 'for each of $d', word: 'each', rows: [{ card: 'a' }], more: 2 }, { end: 'done' }] };
+  const lines = shareTools().mermaid(flow, 'flowchart').split('\n').map((line) => line.trim());
+  assert.ok(lines.includes('s0(["GET /#123;id#125;"])') && lines.includes('title: "A \\"b\\""'));
+  assert.ok(lines.includes('s1{"$a#91;#34;x#34;#93; #62; 1 #38;#38; $b #60; 2#59; #35; #124; #96;y#96;"}'), lines.join('\n'));
+  for (const line of ['s1 -->|"yes"| s1b', 's1 -->|"no"| s2', 's1b --> s2', 's2b["throws Bad(#34;no#34;)"]:::stop', 's3b["Service: Pay.run()<br>2 more"]']) assert.ok(lines.includes(line), line);
+  assert.ok(!lines.includes('s2b --> s3'), 'after a stop nothing goes on');
+  assert.match(shareTools().mermaid({ title: 't', cards: { a: card, b: { ...card, name: 'Job' } }, sequence: { who: ['a', 'b'], calls: [['a', 'b', 'go; #1', ''], ['a', 'b', 'queued', 'queued'], ['b', 'a', 'Order', 'back']] } }, 'sequence'), /p0->>p1: go#59; #35;1\n\s+p0-\)p1: queued\n\s+p1-->>p0: Order/);
+});

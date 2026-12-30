@@ -1,7 +1,7 @@
 // One project folder in VS Code: reads it, watches it, and answers the diagram. It lives as long as the window, so the side
 // bar works without the diagram and the other way round.
 
-const vscode = require('vscode'), path = require('path'), { randomBytes, createHash } = require('crypto');
+const vscode = require('vscode'), path = require('path'), os = require('os'), { randomBytes, createHash } = require('crypto');
 const { Repository } = require('./changes');
 const { Session } = require('./session');
 const { isRead } = require('./code/files');
@@ -31,11 +31,12 @@ function page(webview, folder) {
   const nonce = randomBytes(16).toString('hex'), file = (name) => webview.asWebviewUri(vscode.Uri.joinPath(folder, name));
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src data:">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Clarimap</title><link rel="stylesheet" href="${file('style.css')}"></head>
 <body><div id="app"></div>
 <script nonce="${nonce}" src="${file('draw.js')}"></script>
+<script nonce="${nonce}" src="${file('share.js')}"></script>
 <script nonce="${nonce}" src="${file('app.js')}"></script></body></html>`;
 }
 
@@ -125,6 +126,7 @@ async function openProject(context, folder, sideBar) {
     if (message.type === 'picked') return sideBar.select(message.id);
     if (message.type === 'sideBar') return project.showSideBar(!sideBar.visible);
     if (message.type === 'refresh') return session.refresh(0);
+    if (message.type === 'share') return project.share(message);
     if (message.type === 'from') return project.compare(message.id);
     if (message.type === 'choose') return choose(project);
     if (!session.model) message = await session.wake(message); // the memory was given back
@@ -147,6 +149,20 @@ async function openProject(context, folder, sideBar) {
     copy: (text) => vscode.env.clipboard.writeText(text),
 
     sendColors() { project.panel?.webview.postMessage({ type: 'colors', colors: cleanColors(vscode.workspace.getConfiguration('clarimap').get('colors')) }); },
+
+    /** Saves a picture where the user wants it, or copies the text of the drawing. */
+    async share({ kind, name, text }) {
+      if (typeof text !== 'string' || !text) return;
+      if (kind === 'mermaid') { await project.copy(text); return vscode.window.setStatusBarMessage('Mermaid text copied. GitHub draws it between ```mermaid and ```', 6000); }
+      if (!['png', 'svg'].includes(kind)) return;
+      const clean = String(name).replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').slice(0, 80).replace(/^[. ]+|[. ]+$/g, '') || 'Clarimap';
+      const target = await project.where(vscode.Uri.file(path.join(project.sharedIn ?? path.join(os.homedir(), 'Downloads'), `${clean}.${kind}`)), kind);
+      if (!target) return;
+      project.sharedIn = path.dirname(target.fsPath);
+      try { await vscode.workspace.fs.writeFile(target, Buffer.from(text, kind === 'png' ? 'base64' : 'utf8')); } catch (error) { return void vscode.window.showErrorMessage(`Clarimap could not save the picture: ${error.message}`); }
+      vscode.window.showInformationMessage(`Saved ${path.basename(target.fsPath)}`, 'Show in folder').then((answer) => answer && vscode.commands.executeCommand('revealFileInOS', target));
+    },
+    where: (start, kind) => vscode.window.showSaveDialog({ defaultUri: start, filters: kind === 'png' ? { Picture: ['png'] } : { SVG: ['svg'] }, title: 'Save the drawing' }),
 
     /** Where the code stands is a setting of the user: over the diagram, or beside it. */
     sendCodeWindow() { project.panel?.webview.postMessage({ type: 'codeWindow', beside: vscode.workspace.getConfiguration('clarimap').get('codeWindow') === 'beside' }); },
