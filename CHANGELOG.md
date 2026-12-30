@@ -1,5 +1,12 @@
 # Changes
 
+## 1.2.0
+
+- **All routes** in the side bar, changed or not, by controller, with commands and scheduled jobs. The search finds a route by its name, address or controller.
+- **More listeners:** those that Laravel finds by itself, by Laravel's own rule, and those that are registered with a method: `[X::class, 'method']` and `X::class.'@method'`.
+- **`abort()`, `abort_if()` and `abort_unless()`** are shown in the flowchart as places where the request ends: "stops with 409: …".
+- A route for several verbs names them: "PUT|PATCH", not "MATCH".
+
 ## 1.1.0
 
 - **New and removed calls.** A green arrow leads to code that this feature did not reach before. A call that is gone stands crossed out under the card that used to make it. Code that only moved to another place is not marked.

@@ -88,6 +88,40 @@ final class Values
         return $type instanceof Node\Name ? $type->toString() : null;
     }
 
+    /** @return list<string> all classes of a type: A|B gives both */
+    public static function types(?Node $type): array
+    {
+        if ($type instanceof Node\UnionType) {
+            return array_merge(...array_map(self::types(...), $type->types));
+        }
+
+        return array_values(array_filter([self::type($type)]));
+    }
+
+    /** A folder: 'app/X' from the project, or './../X' from the file that names it. */
+    public static function folder(?Node $node): ?string
+    {
+        if ($node instanceof Expr\BinaryOp\Concat && $node->left instanceof Node\Scalar\MagicConst\Dir && $node->right instanceof Node\Scalar\String_) {
+            return './' . ltrim($node->right->value, '/');
+        }
+        $inside = $node instanceof Expr\FuncCall || $node instanceof Expr\MethodCall ? ['app_path' => 'app/', 'path' => 'app/', 'base_path' => '', 'basePath' => ''][self::name($node->name) ?? ''] ?? null : null;
+        $path = $inside === null ? null : self::argument($node, 0);
+
+        return $path instanceof Node\Scalar\String_ ? $inside . trim($path->value, '/') : null;
+    }
+
+    /** A listener: X::class, [X::class, 'method'], X::class . '@method' or 'App\X@method'. @return array{string, ?string}|null */
+    public static function listener(?Node $node): ?array
+    {
+        if ($node instanceof Expr\BinaryOp\Concat && $node->right instanceof Node\Scalar\String_ && str_starts_with($node->right->value, '@') && ($class = self::classIn($node->left))) {
+            return [$class, substr($node->right->value, 1)];
+        }
+        $method = $node instanceof Expr\Array_ && count($node->items) === 2 && $node->items[1]?->value instanceof Node\Scalar\String_ ? $node->items[1]->value->value : null;
+        $class = self::classIn($node instanceof Expr\Array_ ? $node->items[0]?->value : $node);
+
+        return $class ? [strtok($class, '@'), strtok('@') ?: $method] : null;
+    }
+
     public static function argument(Node $call, int $index): ?Expr
     {
         $argument = $call->args[$index] ?? null;
@@ -354,7 +388,7 @@ final class StepCollector extends NodeVisitorAbstract
 /**
  * The decisions of a method, in the order of the code. Calls are not repeated here: they are found by their
  * place. All numbers are places in the file, because a whole decision can stand on one line.
- *   ["do", first, last]  ["return", text, first, last]  ["throw", text, first, last]
+ *   ["do", first, last]  ["return", text, first, last]  ["throw", text, first, last]  ["stop", text, first, last]
  *   ["if", text, first, end of the condition, yes, no]  ["loop", text, first, end of the head, inside]
  */
 final class Outline
@@ -418,6 +452,8 @@ final class Outline
                 }
 
                 return [...$found, ...($node->finally ? $this->of($node->finally->stmts) : [])];
+            case ($node instanceof Stmt\Expression || $node instanceof Stmt\Return_) && ($stop = $this->stop($node->expr, $range)):
+                return $stop;
             case $node instanceof Stmt\Return_:
                 $inside = $node->expr ? $this->inside($node->expr) : null;
 
@@ -433,6 +469,25 @@ final class Outline
         }
 
         return [['do', ...$range]];
+    }
+
+    /** abort(404), and abort_if() and abort_unless() with their condition: the request ends there. */
+    private function stop(?Expr $expr, array $range): ?array
+    {
+        $name = $expr instanceof Expr\FuncCall ? Values::name($expr->name) : null;
+        if (!in_array($name, ['abort', 'abort_if', 'abort_unless'], true) || !($first = Values::argument($expr, 0))) {
+            return null;
+        }
+        $told = $name === 'abort' ? 0 : 1; // which argument is the code
+        [$code, $message] = [Values::argument($expr, $told), Values::argument($expr, $told + 1)];
+        $said = $message instanceof Node\Scalar\String_ ? $message->value : ($message ? $this->text($message) : '');
+        $text = trim(($code ? preg_replace('/^.*::/', '', $this->text($code)) : '') . ($said === '' ? '' : ": $said"), ': ');
+        if ($name === 'abort') {
+            return [['stop', $text, ...$range]];
+        }
+        $stop = [['stop', $text, $first->getEndFilePos() + 1, $range[1]]];
+
+        return [['if', $this->text($first), $range[0], $first->getEndFilePos(), $name === 'abort_if' ? $stop : [], $name === 'abort_if' ? [] : $stop]];
     }
 
     /** What stands in a function that is run at once: DB::transaction(function () { ... }). */
@@ -620,6 +675,8 @@ final class RouteReader
     private function route(Expr $call, string $verb, string $prefix, ?string $controller, array $middleware, int $end): void
     {
         $shift = $verb === 'match' ? 1 : 0;
+        $list = $shift ? Values::argument($call, 0) : null; // match(['put', 'patch'], ...)
+        $verb = $list instanceof Expr\Array_ ? implode('|', array_filter(array_map(fn ($item) => $this->text($item?->value), $list->items))) ?: $verb : $verb;
         $action = Values::argument($call, 1 + $shift);
         $method = null;
 
@@ -851,6 +908,7 @@ final class FileReader
             }
         }
 
+        $this->ownDiscovery($class, $facts);
         $extends = $class instanceof Stmt\Interface_ ? $class->extends : ($class instanceof Stmt\Class_ && $class->extends ? [$class->extends] : []);
 
         return [
@@ -961,7 +1019,16 @@ final class FileReader
             'open' => $method->stmts === null, // of an interface, or abstract: other classes fill it
             'steps' => $collector->steps, 'places' => $collector->places,
             'outline' => $collector->steps ? $this->keep($this->outline->of($method->stmts ?? [])) : null,
+            ...$this->hears($method),
         ];
+    }
+
+    /** The events a method would listen to, if its class were a listener. This is how Laravel tells it too. */
+    private function hears(Stmt\ClassMethod|Stmt\Function_ $method): array
+    {
+        $events = $method instanceof Stmt\ClassMethod && $method->isPublic() && preg_match('/^(handle|__invoke$)/', $method->name->toString()) ? Values::types($method->params[0]->type ?? null) : [];
+
+        return $events ? ['hears' => $events] : [];
     }
 
     /** @return int|null the place in $outlines */
@@ -988,8 +1055,10 @@ final class FileReader
         foreach ($list->items as $item) {
             $key = Values::classIn($item?->key);
             foreach ($item?->value instanceof Expr\Array_ ? $item->value->items : [$item] as $one) {
-                if ($key && ($class = Values::classIn($one?->value))) {
-                    $facts[$property === 'listen' ? 'listeners' : 'bindings'][] = [$key, $class];
+                if ($key && $property === 'listen' && ($listener = Values::listener($one?->value))) {
+                    $facts['listeners'][] = [$key, ...$listener];
+                } elseif ($key && ($class = Values::classIn($one?->value))) {
+                    $facts['bindings'][] = [$key, $class];
                 }
             }
         }
@@ -1043,6 +1112,36 @@ final class FileReader
         }
     }
 
+    /**
+     * Does Laravel look for listeners by itself? `discover` is the list of folders, empty for app/Listeners, or false.
+     * Application::configure() switches it on, withEvents() can switch it off or name other folders.
+     */
+    private function discovery(Expr\CallLike $call, string $name, array &$facts): void
+    {
+        if ($name === 'configure' && $call instanceof Expr\StaticCall && str_ends_with((string) Values::name($call->class), 'Foundation\Application')) {
+            $facts['discover'] ??= [];
+        } elseif ($name === 'withEvents' && $call instanceof Expr\MethodCall && ($how = Values::argument($call, 0))) {
+            $off = $how instanceof Expr\ConstFetch && $how->name->toLowerString() === 'false';
+            $facts['discover'] = $off ? false : ($how instanceof Expr\Array_ ? ($this->folders($how) ?: false) : []);
+        }
+    }
+
+    /** @return list<string> */
+    private function folders(?Node $list): array
+    {
+        return $list instanceof Expr\Array_ ? array_values(array_filter(array_map(static fn ($item) => Values::folder($item?->value), $list->items))) : [];
+    }
+
+    /** A provider of the older kind looks for listeners only if its own shouldDiscoverEvents() says so. */
+    private function ownDiscovery(Stmt\ClassLike $class, array &$facts): void
+    {
+        $says = $class->getMethod('shouldDiscoverEvents')?->stmts[0] ?? null;
+        if ($says instanceof Stmt\Return_ && $says->expr instanceof Expr\ConstFetch && $says->expr->name->toLowerString() === 'true') {
+            $within = $class->getMethod('discoverEventsWithin')?->stmts[0] ?? null;
+            $facts['discover'] = $this->folders($within instanceof Stmt\Return_ ? $within->expr : null);
+        }
+    }
+
     /** bind(), observe() and Event::listen(), wherever they are written. */
     private function wiring(array $statements, array &$facts, bool $hasSchedule): void
     {
@@ -1067,6 +1166,7 @@ final class FileReader
             $text = Values::argument($call, 0) instanceof Node\Scalar\String_ ? Values::argument($call, 0)->value : null;
             $this->security($call, (string) $name, $first, $text, $facts);
             $this->schedule($call, (string) $name, $facts);
+            $this->discovery($call, (string) $name, $facts);
 
             if ($first && in_array($name, ['bind', 'singleton', 'scoped', 'bindIf', 'singletonIf'], true) && ($second = Values::argument($call, 1))) {
                 $new = $this->finder->findFirstInstanceOf([$second], Expr\New_::class);
@@ -1077,9 +1177,8 @@ final class FileReader
             } elseif ($first && $name === 'observe' && $call instanceof Expr\StaticCall && ($model = Values::name($call->class))) {
                 $facts['observers'][] = [$model, $first];
             } elseif ($first && $name === 'listen' && ($second = Values::argument($call, 1))) {
-                $listener = Values::classIn($second instanceof Expr\Array_ ? $second->items[0]?->value : $second);
-                if ($listener) {
-                    $facts['listeners'][] = [$first, $listener];
+                if ($listener = Values::listener($second)) {
+                    $facts['listeners'][] = [$first, ...$listener];
                 }
             }
         }

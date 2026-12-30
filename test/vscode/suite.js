@@ -95,7 +95,7 @@ exports.run = async () => {
   });
   await step('the new commands are in the menus', async () => {
     const all = await vscode.commands.getCommands(true);
-    for (const name of ['show', 'choose', 'showPlace', 'showMethod', 'showFile', 'pick', 'deleteAll', 'menuOpen', 'menuTick']) assert.ok(all.includes(`clarimap.${name}`), name);
+    for (const name of ['show', 'choose', 'showPlace', 'showMethod', 'showFile', 'findRoute', 'pick', 'deleteAll', 'menuOpen', 'menuTick']) assert.ok(all.includes(`clarimap.${name}`), name);
   });
   await step('saving a file refreshes the diagram', async () => {
     const file = vscode.Uri.file(path.join(root, 'app/Models/Customer.php')), document = await vscode.workspace.openTextDocument(file), edit = new vscode.WorkspaceEdit();
@@ -184,6 +184,16 @@ exports.run = async () => {
     session.flow = null;
     await vscode.commands.executeCommand('clarimap.pick', itemOf(sideBar.sections.list, 'OrderService.cancel()')[1].go);
     await until('the diagram', () => current().panel && session.flow?.title === 'Cancel order');
+  });
+  await step('all routes are in the side bar, and a click opens one', async () => {
+    const { routes } = sideBar.sections, [first] = routes.top, kids = routes.getChildren(first).map((id) => routes.getTreeItem(id));
+    assert.deepEqual([routes.top.map((id) => routes.getTreeItem(id).label), kids.map(({ label, description }) => `${label} ${description}`)], [['OrderController', 'RefundController'], ['Cancel order PUT /api/orders/{order}/cancel', 'Gone order DELETE /api/orders/{order}', 'List orders GET /api/orders']]);
+    assert.equal(routes.getTreeItem(first).collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
+    const { command } = kids[2]; await vscode.commands.executeCommand(command.command, ...command.arguments);
+    await until('the route', () => session.flow?.id === 'route GET /api/orders in routes/api.php');
+    const chosen = vscode.commands.executeCommand('clarimap.findRoute'); await new Promise((resolve) => setTimeout(resolve, 900));
+    await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem'); await chosen;
+    await until('the changed route in the review', () => session.flow?.id === 'app\\http\\controllers\\ordercontroller::cancel');
   });
   await step('the button in the diagram shows and hides the side bar', async () => {
     const sent = [], { panel } = current(), post = panel.webview.postMessage.bind(panel.webview);

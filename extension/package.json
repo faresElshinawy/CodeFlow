@@ -2,7 +2,7 @@
   "name": "code-clarimap",
   "displayName": "Code Clarimap",
   "description": "Your PHP and Laravel code, made clear. See how it works together as a map, flowchart or sequence, and review your Git changes on it.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "publisher": "faresElshinawy",
   "license": "MIT",
   "repository": {
@@ -87,6 +87,12 @@
           "visibility": "collapsed"
         },
         {
+          "id": "clarimap.routes",
+          "name": "All routes",
+          "icon": "view/icon.svg",
+          "visibility": "collapsed"
+        },
+        {
           "id": "clarimap.notes",
           "name": "Notes",
           "icon": "view/icon.svg",
@@ -136,6 +142,12 @@
       {
         "command": "clarimap.choose",
         "title": "Draw a folder or file...",
+        "category": "Clarimap",
+        "icon": "$(search)"
+      },
+      {
+        "command": "clarimap.findRoute",
+        "title": "Find a route...",
         "category": "Clarimap",
         "icon": "$(search)"
       },
@@ -248,6 +260,11 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "clarimap.findRoute",
+          "when": "view == clarimap.routes",
+          "group": "navigation@1"
+        },
         {
           "command": "clarimap.show",
           "when": "view == clarimap.list",

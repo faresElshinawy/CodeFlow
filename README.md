@@ -77,6 +77,7 @@ This works for code of your own project. Names from Laravel or other packages, a
 | Middleware of a route, a group, a controller, `Kernel.php` or `bootstrap/app.php` | One card before the controller, with your own checks under it in their order. Click it to read which ones come from packages |
 | `authorize()`, `Gate::allows()`, `->can()` about a model | The method of the policy that answers |
 | A mail or notification that is made | What it does when it is sent. A dashed arrow if it is queued |
+| An event | Its listeners: those in `$listen` or `Event::listen()`, and those that Laravel finds by itself in `app/Listeners` or the folders of `withEvents()` |
 | An artisan command | In the list under "Commands", with its time, such as "daily at 10:00" |
 | A job in the schedule | In the list under "Scheduled" |
 
@@ -110,7 +111,7 @@ The buttons at the top right switch between them. Your choice is remembered.
 
 ![A feature as a flowchart](docs/flowchart.png)
 
-In the flowchart, the steps run from top to bottom. What happens only sometimes stands on the right, behind "yes" or "each". A long flowchart can be scrolled. Hold Ctrl to zoom instead.
+In the flowchart, the steps run from top to bottom. What happens only sometimes stands on the right, behind "yes" or "each". Where the request ends early, it says so: "throws …", or "stops with 409: …" for `abort()`, `abort_if()` and `abort_unless()`. A long flowchart can be scrolled. Hold Ctrl to zoom instead.
 
 ![The same feature as a sequence diagram](docs/sequence.png)
 
@@ -126,6 +127,7 @@ The sequence diagram keeps to the main path: the controller, its services, and w
 | Shared code | Changed methods that more than three features use |
 | Other changes | Changed code that no route reaches, and other files |
 | All changed files | Every changed file. Test files are left out |
+| All routes | Every route of the project, changed or not, by controller, with commands and scheduled jobs. The search button finds one by its name, address or controller |
 | Notes | Your notes |
 
 ### Ticks and notes
@@ -169,6 +171,7 @@ The menu at the top of the diagram says what you are looking at. Choose:
 | A folder | Right-click it in the Explorer and choose **Observe in Clarimap** |
 | A file | The same, in the Explorer, on its tab, or in the list of changes of Source Control |
 | A method or a route | Right-click inside it in the code and choose **Observe in Clarimap** |
+| Any route | Open **All routes** in the side bar, or press Ctrl+Shift+P and run **Clarimap: Find a route...** |
 | Something you search for | Click **Draw a folder or file…** at the top of the diagram |
 
 - **A folder** shows its files and how they use each other. A large one shows its subfolders as blocks. Click a block to go in.

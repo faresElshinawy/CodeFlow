@@ -1,6 +1,8 @@
 // Joins the facts of all files: which method does a call lead to? PHP does not care about upper and lower case in
 // class and method names, so everything is looked up in lower case. A method's key is "class::method".
 
+const { posix } = require('path');
+
 const RELATION_ENDS_IN_ONE = new Set(['find', 'findorfail', 'first', 'firstorfail', 'create', 'firstorcreate', 'firstornew', 'updateorcreate', 'sole', 'make', 'forcecreate', 'findornew', 'firstwhere']);
 const QUERY_IS_OVER = new Set(['get', 'pluck', 'count', 'exists', 'doesntexist', 'paginate', 'simplepaginate', 'value', 'sum', 'avg', 'update', 'delete', 'insert', 'max', 'min', 'chunk', 'each', 'cursor', 'all', 'toarray']);
 const ONE_OF_LIST = new Set(['first', 'last', 'find', 'firstwhere', 'firstorfail', 'findorfail', 'sole', 'pop', 'shift', 'random', 'get']);
@@ -56,12 +58,27 @@ class Linker {
       }
       for (const [from, to] of facts?.bindings ?? []) this.bindings.set(from.toLowerCase(), to);
       for (const [model, observer] of facts?.observers ?? []) if (observer) add(this.observers, model, observer);
-      for (const [event, listener] of facts?.listeners ?? []) add(this.listeners, event, listener);
+      for (const [event, listener, method] of facts?.listeners ?? []) add(this.listeners, event, method && method !== 'handle' ? `${listener}@${method}` : listener);
       for (const [name, middleware] of facts?.aliases ?? []) this.aliases.set(name, middleware);
       for (const [name, middleware] of facts?.groups ?? []) this.groups.set(name, [...(this.groups.get(name) ?? []), middleware]);
       for (const [model, policy] of facts?.policies ?? []) this.policies.set(model.toLowerCase(), policy);
       for (const [ability, policy, method] of facts?.abilities ?? []) this.abilities.set(ability, [policy, method]);
     }
+    for (const [event, listener] of this.discovered()) add(this.listeners, event, listener);
+  }
+
+  /** Listeners that no code registers, because Laravel finds them by itself: [event, "Listener" or "Listener@method"]. */
+  discovered() {
+    const roots = [...this.files.keys()].filter((file) => /(^|\/)bootstrap\/app\.php$/.test(file)).map((file) => file.slice(0, -'bootstrap/app.php'.length)).sort((a, b) => b.length - a.length);
+    const folders = [...this.files].flatMap(([file, { facts }]) => {
+      if (!facts?.discover) return []; // it says nothing about it, or switches it off
+      const root = roots.find((one) => file.startsWith(one)) ?? '';
+      return (facts.discover.length ? facts.discover : ['app/Listeners']).map((folder) => (folder[0] === '.' ? posix.join(posix.dirname(file), folder) : root + folder));
+    });
+    if (!folders.length) return [];
+    const inside = new RegExp(`^(${folders.map((folder) => folder.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')).join('|')})/`);
+    return [...this.classes.values()].filter(({ kind, abstract, name, file }) => kind === 'class' && !abstract && inside.test(file) && file.split('/').at(-1) === `${name.split('\\').at(-1)}.php`)
+      .flatMap(({ name, methods }) => [...methods.values()].flatMap((method) => (method.hears ?? []).map((event) => [event, method.name === 'handle' || (method.name === '__invoke' && !methods.has('handle')) ? name : `${name}@${method.name}`])));
   }
 
   class(name) { return name ? this.classes.get(name.toLowerCase()) : undefined; }
@@ -313,7 +330,7 @@ class Linker {
     const send = (type, line, after) => {
       if (!type || '?*'.includes(type[0])) return;
       const listeners = this.listeners.get(type.toLowerCase());
-      if (listeners) for (const listener of listeners) push('triggers', this.find(listener, 'handle') ?? this.find(listener, '__invoke'), line, { event: type });
+      if (listeners) for (const [listener, method] of listeners.map((one) => one.split('@'))) push('triggers', method ? this.find(listener, method) : this.find(listener, 'handle') ?? this.find(listener, '__invoke'), line, { event: type });
       else push('queues', this.find(type, 'handle') ?? this.find(type, '__invoke'), line, { after });
     };
     const save = (model, name, line, quiet) => {

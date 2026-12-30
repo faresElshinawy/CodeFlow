@@ -52,7 +52,7 @@ async function openProject(context, folder, sideBar) {
   const php = vscode.workspace.getConfiguration('clarimap').get('phpPath') || 'php';
   // Ticks and notes stay in VS Code's own storage for this workspace, apart for each folder.
   const saved = (key) => `${key} ${root}`, store = { get: (key, otherwise) => context.workspaceState.get(saved(key), otherwise), update: (key, value) => context.workspaceState.update(saved(key), value) };
-  const session = new Session(new Repository(root, git?.git.path), php, (message) => { sideBar.hear(message); project.panel?.webview.postMessage(message); }, store);
+  const session = new Session(new Repository(root, git?.git.path), php, (message) => { sideBar.hear(message); if (message.type === 'list') sideBar.buildStarts(session.starts()); project.panel?.webview.postMessage(message); }, store);
 
   /** Always the same column beside the diagram, so that opening files does not split the window again and again. */
   const beside = () => (!project.panel ? vscode.ViewColumn.Active : project.panel.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One);
@@ -231,4 +231,14 @@ async function choose(project) {
   if (picked) return project.go({ id: picked.id });
 }
 
-module.exports = { openProject, choose, textOf, OLD, THEN };
+/** Finds a route by its name, address or controller. */
+async function findRoute(project) {
+  project.look();
+  await project.session.ready;
+  const items = project.session.starts().flatMap(({ name, starts }) => starts.map(({ id, title, address }) => ({ label: title, description: address === title ? name : `${address}  ·  ${name}`, id })));
+  if (!items.length) return void vscode.window.showInformationMessage('No routes were found in this project.');
+  const picked = await vscode.window.showQuickPick(items, { placeHolder: 'A route by its name, address or controller', matchOnDescription: true });
+  if (picked) return project.go({ id: picked.id });
+}
+
+module.exports = { openProject, choose, findRoute, textOf, OLD, THEN };
