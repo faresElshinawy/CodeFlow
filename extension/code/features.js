@@ -67,6 +67,49 @@ function schedule(files, linker) {
   return found;
 }
 
+/** What starts a class that no code of the project calls. The first that fits names its group in the list. */
+const STARTED_BY = [
+  ['Filament', (linker, name, parents) => [name, ...parents].some((one) => /(^|\\)filament\\/i.test(one))],
+  ['Livewire', (linker, name, parents) => [name, ...parents].some((one) => /(^|\\)livewire\\/i.test(one))],
+  ['Listeners', (linker, name) => /\\Listeners\\/.test(name) || [...linker.listeners.values()].some((list) => list.some((one) => one.split('@')[0] === name))],
+  ['Observers', (linker, name) => /\\Observers\\/.test(name) || [...linker.observers.values()].some((list) => list.includes(name))],
+  ['Jobs', (linker, name) => linker.is(name, 'job')],
+  ['Mails and notifications', (linker, name) => linker.is(name, 'mail') || linker.is(name, 'notification')],
+  ['Seeders and factories', (linker, name, parents) => parents.some((one) => /^Illuminate\\Database\\(Seeder|Eloquent\\Factories\\Factory)$/i.test(one))],
+  ['Middleware and policies', (linker, name) => /\\Middleware\\/.test(name) || linker.isPolicy(name)],
+  ['Requests and rules', (linker, name) => linker.is(name, 'request') || linker.is(name, 'rule')],
+  ['Models', (linker, name) => linker.is(name, 'model')],
+  ['Controllers', (linker, name) => /\\Controllers\\/.test(name)],
+  ['Service providers', (linker, name, parents) => parents.some((one) => /\\serviceprovider$/i.test(one))],
+];
+const REST_OF_CODE = 'Other code', FIRST = ['handle', '__invoke', 'run'];
+
+/**
+ * Features for changed code that no route, command or schedule reaches. It is followed upwards to the methods that nothing calls,
+ * because a framework may call them without a trace in the code. There is one feature for each class, with all its methods that start something.
+ */
+function ownStarts(linker, keys) {
+  const users = linker.users(), classOf = (key) => key.slice(0, key.lastIndexOf('::')), tops = new Map();
+  for (const key of keys) {
+    if (!linker.method(key)) continue; // deleted
+    const seen = new Set([key]), queue = [key], found = [];
+    for (const one of queue) {
+      const by = [...new Set((users.get(one) ?? []).map(({ from }) => from))].filter((from) => from !== one);
+      if (!by.length) found.push(one);
+      for (const from of by) if (!seen.has(from)) { seen.add(from); queue.push(from); }
+    }
+    for (const top of found.length ? found : [key]) { // they call each other in a circle: then the change itself is the start
+      if (linker.method(top).method.name === SCRIPT) continue; // a settings file starts nothing
+      tops.set(classOf(top), (tops.get(classOf(top)) ?? new Set()).add(top));
+    }
+  }
+  return [...tops].map(([id, starts]) => {
+    const { name, file, kind } = linker.class(id), parents = [...linker.ancestors(name)], rank = (key) => { const at = FIRST.indexOf(linker.method(key).method.name); return at < 0 ? FIRST.length : at; };
+    const ordered = [...starts].sort((a, b) => rank(a) - rank(b) || linker.method(a).method.line - linker.method(b).method.line), group = kind === 'functions' ? REST_OF_CODE : STARTED_BY.find(([, fits]) => fits(linker, name, parents))?.[0] ?? REST_OF_CODE;
+    return { id: `starts ${id}`, key: ordered[0], keys: ordered, route: null, own: true, missing: false, title: kind === 'functions' ? file.split('/').at(-1) : words(shortName(name)), subtitle: `${file}. ${group === REST_OF_CODE ? 'No route leads here, and no call from other code was found.' : 'No route leads here. It is started from outside your code.'}`, group, starts: ordered.map((key) => [key, 0]) };
+  });
+}
+
 const insideClass = (version, line) => version.facts.classes.some((found) => found.line <= line && line <= found.end);
 
 /** The changed methods of one file, and the code outside its methods if that changed. */
@@ -156,16 +199,19 @@ function analyse(world, changes) {
   }
 
   const reached = new Map(), classUse = new Map(), users = new Map([...changed.keys()].map((key) => [key, []]));
-  for (const feature of features.values()) {
+  const follow = (feature) => {
     const classes = new Set();
     const middleware = new Map(); // it runs for many routes, so it says little about one of them
     for (const start of feature.middleware?.keys ?? []) { if (!reached.has(start)) reached.set(start, [...linker.reach([[start, 2]])].filter(([key]) => users.has(key))); for (const [key, depth] of reached.get(start)) middleware.set(key, Math.min(depth, middleware.get(key) ?? depth)); }
     const own = linker.reach(feature.starts);
     for (const [key, depth] of middleware) if (!own.has(key)) users.get(key).push({ feature, depth });
     for (const [key, depth] of own) { classes.add(key.slice(0, key.lastIndexOf('::'))); if (users.has(key)) users.get(key).push({ feature, depth }); }
-    if (!feature.byItself) for (const name of classes) classUse.set(name, (classUse.get(name) ?? 0) + 1);
+    if (!feature.byItself && !feature.own) for (const name of classes) classUse.set(name, (classUse.get(name) ?? 0) + 1);
     if (before) for (const [key, depth] of before.reach(feature.starts.filter(([start]) => before.method(start)))) if (changed.get(key)?.state === 'deleted') users.get(key).push({ feature, depth });
-  }
+  };
+  for (const feature of features.values()) follow(feature);
+  const alone = [...changed.keys()].filter((key) => !users.get(key).length);
+  if (alone.length) for (const feature of ownStarts(linker, alone)) { features.set(feature.id, feature); follow(feature); }
 
   const listed = new Set(), shared = [], other = [];
   for (const [key, method] of changed) {
@@ -176,11 +222,11 @@ function analyse(world, changes) {
     method.uses = by.length;
   }
   // A helper that more than half of all features use says nothing about one of them.
-  const routed = [...features.values()].filter((feature) => !feature.byItself).length;
+  const routed = [...features.values()].filter((feature) => !feature.byItself && !feature.own).length;
   const helpers = new Set([...classUse].filter(([, uses]) => routed >= 10 && uses > routed / 2).map(([name]) => name));
 
-  linker.stepsOf.clear(); linker.found.clear(); // all steps were needed to follow the features. A drawing needs few, and they are found again quickly
+  linker.stepsOf.clear(); linker.found.clear(); linker.usedBy = null; // all steps were needed to follow the features. A drawing needs few, and they are found again quickly
   return { routesOf, users, linker, before, past, files, tests: changes.length - files.length, changed, features, listed: [...listed], shared: shared.sort((a, b) => b.features.length - a.features.length), other, otherFiles: files.filter((file) => !file.methods.length), helpers };
 }
 
-module.exports = { analyse, routes, words, shortName };
+module.exports = { REST_OF_CODE, analyse, routes, words, shortName };

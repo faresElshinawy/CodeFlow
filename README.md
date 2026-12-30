@@ -132,9 +132,9 @@ A picture shows names of your classes and routes, but no code. What you have tic
 
 | Section | What is in it |
 |---|---|
-| Changed features | Routes that use your changed code, by controller, with the changed methods |
+| Changed features | Routes, commands and scheduled jobs that use your changed code, with the changed methods. Below them stands changed code that no route reaches, by what it is: Filament, Livewire, Listeners, Jobs, Models, Service providers and others |
 | Shared code | Changed methods that more than three features use |
-| Other changes | Changed code that no route reaches, and other files |
+| Other changes | Deleted code that nothing used, settings, and other files |
 | All changed files | Every changed file. Test files are left out |
 | All routes | Every route of the project, changed or not, by controller, with commands and scheduled jobs. The search button finds one by its name, address or controller |
 | Notes | Your notes |
@@ -250,7 +250,7 @@ A drawing starts short, so that you can read it. Nothing is left out for good: *
 - It reads PHP without running it: no `artisan`, no `.env`, no database. Nothing leaves your computer.
 - It changes nothing in your project, except when you click Stage or Discard.
 - It follows calls into every class, trait and function of your project, whatever the folder or its name: actions, repositories, DTOs, pipelines, helpers. On top of that it knows these parts of Laravel: routes, middleware, form requests and rules, policies and gates, bindings, models with relations and scopes, observers, events and listeners, jobs, mails, notifications, resources, and commands with their schedule.
-- Not followed: your own facades, Livewire, Blade views, WordPress hooks and the routes of other frameworks. A change in such a class is still listed under "Other changes", and you can draw the class itself.
+- Not followed: your own facades, Livewire, Blade views, WordPress hooks and the routes of other frameworks. A change in such a class is listed and can be reviewed, but calls that only go through them are missing.
 - The order of steps is the order in the code, not a recording of a real request.
 
 ## Work on it

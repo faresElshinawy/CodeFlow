@@ -55,7 +55,7 @@ class SideBar {
     this.sections = {
       list: new Section('clarimap.list'),
       shared: new Section('clarimap.shared', 'Changed code that more than three features use.'),
-      other: new Section('clarimap.other', 'Changed code that no route reaches.'),
+      other: new Section('clarimap.other', 'Deleted code that nothing used, settings, and other files.'),
       files: new Section('clarimap.files'),
       routes: new Section('clarimap.routes'),
       notes: new Section('clarimap.notes'),
@@ -121,7 +121,7 @@ class SideBar {
     notes.show(review.notes.map((note) => ({ id: note.id, label: note.body.split('\n')[0], icon: note.lost ? 'warning' : 'note', description: `${note.path.split('/').at(-1)}:${note.line}`, tooltip: `${note.path}:${note.line}\n${note.body}`, go: { note: note.id }, menu: { kind: 'note', note: note.id } })), { description: String(review.notes.length) });
 
     const open = review.open.reduce((sum, one) => sum + one.names.length, 0);
-    this.state(list.files.length ? (total ? 'list' : 'noFeatures') : list.hasGit === false ? 'noGit' : 'empty');
+    this.state(list.files.length ? (total ? 'list' : list.shared.length ? 'onlyShared' : list.other.length ? 'onlyOther' : 'onlyFiles') : list.hasGit === false ? 'noGit' : list.tests ? 'onlyTests' : 'empty');
     main.view.badge = open ? { value: open, tooltip: `${amount(open, 'change')} not reviewed` } : undefined;
   }
 

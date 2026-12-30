@@ -35,7 +35,7 @@ test('finds changed, new and deleted files, also with spaces in the name', async
 
 test('routes keep the prefix and controller of their group, and the api prefix', async () => {
   const { model } = await result;
-  assert.deepEqual([...model.features.values()].map((feature) => `${feature.route.verb} ${feature.route.uri} ${feature.title}`), [
+  assert.deepEqual([...model.features.values()].filter((feature) => feature.route).map((feature) => `${feature.route.verb} ${feature.route.uri} ${feature.title}`), [
     'PUT /api/orders/{order}/cancel Cancel order', 'GET /api/orders List orders', 'DELETE /api/orders/{order} Gone order', 'GET /api/refunds List refunds', 'POST /api/refunds Create refund']);
 });
 
@@ -111,8 +111,8 @@ test('removed code is shown under the card that used it', async () => {
 
 test('every change is in the list: a feature, shared code or other changes', async () => {
   const { model } = await result;
-  assert.deepEqual(model.listed.map((feature) => feature.title), ['Cancel order']);
-  assert.deepEqual(model.other, ['functions in app/names with spaces.php::spaced', 'app\\services\\newthing::danger']);
+  assert.deepEqual(model.listed.map((feature) => feature.title).sort(), ['Cancel order', 'Names with spaces.php', 'New thing']);
+  assert.deepEqual(model.other, []);
   assert.deepEqual(model.otherFiles.map((file) => file.path), ['docs/orders.yaml']);
   assert.equal(model.tests, 1);
   for (const key of model.changed.keys()) assert.ok(model.other.includes(key) || model.shared.some((one) => one.key === key) || model.users.get(key).some(({ feature }) => model.listed.includes(feature)) || model.changed.get(key).uses > 0, key);
@@ -1171,4 +1171,48 @@ test('signs that Mermaid reads as its own are written as numbers, and branches j
   for (const line of ['s1 -->|"yes"| s1b', 's1 -->|"no"| s2', 's1b --> s2', 's2b["throws Bad(#34;no#34;)"]:::stop', 's3b["Service: Pay.run()<br>2 more"]']) assert.ok(lines.includes(line), line);
   assert.ok(!lines.includes('s2b --> s3'), 'after a stop nothing goes on');
   assert.match(shareTools().mermaid({ title: 't', cards: { a: card, b: { ...card, name: 'Job' } }, sequence: { who: ['a', 'b'], calls: [['a', 'b', 'go; #1', ''], ['a', 'b', 'queued', 'queued'], ['b', 'a', 'Order', 'back']] } }, 'sequence'), /p0->>p1: go#59; #35;1\n\s+p0-\)p1: queued\n\s+p1-->>p0: Order/);
+});
+
+// ---------- changed code that no route reaches ----------
+const LONELY = {
+  'composer.json': '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }',
+  'routes/web.php': "<?php\nRoute::get('a', [\\App\\Http\\Controllers\\AController::class, 'show']);\n",
+  'app/Http/Controllers/AController.php': '<?php\nnamespace App\\Http\\Controllers;\nclass AController { public function show() { return 1; } }',
+  'app/Listeners/StoreBill.php': '<?php\nnamespace App\\Listeners;\nclass StoreBill { public function __construct(private \\App\\Services\\BillService $bills) {}\n public function handle($event) { if ($this->has()) $this->bills->store(); }\n private function has() { return 1; } }',
+  'app/Services/BillService.php': '<?php\nnamespace App\\Services;\nclass BillService { public function store() { return 1; } }',
+  'app/Filament/BillResource.php': '<?php\nnamespace App\\Filament;\nclass BillResource extends \\Filament\\Resources\\Resource {\n public static function form($x) { return 1; }\n public static function table($x) { return 1; }\n public static function same() { return 1; } }',
+  'app/Circle.php': '<?php\nnamespace App;\nclass Circle {\n public function a() { return $this->b(1); }\n public function b($x) { return $this->a(); } }',
+  'app/Old.php': '<?php\nnamespace App;\nclass Old { public function gone() { return 1; } }',
+  'config/shop.php': "<?php\nreturn ['open' => env_value('OPEN')];\n",
+  'tests/ATest.php': '<?php\nclass ATest {}\n', 'README.md': 'one\n',
+};
+const lonely = async (files) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'clarimap-lonely-')); test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  git(folder, 'init', '-q'); write(folder, LONELY); git(folder, 'add', '-A'); git(folder, 'commit', '-qm', 'before');
+  write(folder, Object.fromEntries(Object.entries(files).map(([name, change]) => [name, typeof change === 'function' ? change(LONELY[name]) : change])));
+  const { session: one, sent } = session(folder); await one.refresh(0); return { one, sent, list: one.list() };
+};
+const twos = (text) => text.replaceAll('return 1', 'return 2');
+
+test('changed code without a route starts where nothing calls it any more', async () => {
+  const { one, sent, list } = await lonely({ 'app/Services/BillService.php': twos, 'app/Filament/BillResource.php': (text) => text.replace('form($x) { return 1', 'form($x) { return 2').replace('table($x) { return 1', 'table($x) { return 2'), 'app/Http/Controllers/AController.php': twos });
+  assert.deepEqual(list.groups.map(({ name, features }) => [name, features.map(({ title, changes }) => `${title}: ${changes.map((change) => change.name).join()}`)]), [
+    ['AController', ['Show a: AController.show()']], ['Filament', ['Bill resource: BillResource.form(),BillResource.table()']], ['Listeners', ['Store bill: BillService.store()']]]);
+  one.answer({ type: 'feature', id: 'starts app\\listeners\\storebill' });
+  const { flow } = sent.at(-1); assert.equal(flow.cards['app\\listeners\\storebill'].method, 'handle()'); assert.equal(flow.cards['app\\services\\billservice'].state, 'changed');
+  assert.match(flow.route, /^app\/Listeners\/StoreBill\.php\. No route leads here/); assert.ok(flow.chart && flow.sequence);
+  one.answer({ type: 'feature', id: 'starts app\\filament\\billresource' }); // two methods of one class are one feature, and both are in the drawing
+  const card = sent.at(-1).flow.cards['app\\filament\\billresource']; assert.deepEqual([card.method, card.folds], ['form()', ['app\\filament\\billresource::table']]);
+  assert.ok(!one.starts().some(({ name }) => name === 'Listeners'), 'they are no routes');
+});
+
+test('methods that only call each other are a start, deleted code and settings are not', async () => {
+  const { one, list } = await lonely({ 'app/Circle.php': (text) => text.replace('b(1)', 'b(2)'), 'app/Old.php': null, 'config/shop.php': (text) => text.replace('OPEN', 'SHUT') });
+  assert.deepEqual(list.groups.map(({ name, features }) => [name, features.map(({ title }) => title)]), [['Other code', ['Circle']]]);
+  assert.deepEqual(one.model.other.sort(), ['app\\old::gone', 'functions in config/shop.php::(script)']);
+});
+
+test('what is left out is said: only files, only tests', async () => {
+  const files = await lonely({ 'README.md': 'two\n' }); assert.deepEqual([files.list.groups, files.list.other, files.list.files.length], [[], [], 1]);
+  const tests = await lonely({ 'tests/ATest.php': '<?php\nclass ATest { public $x; }\n' }); assert.deepEqual([tests.list.files.length, tests.list.tests], [0, 1]);
 });

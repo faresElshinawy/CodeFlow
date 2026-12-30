@@ -2,7 +2,7 @@
   "name": "code-clarimap",
   "displayName": "Code Clarimap",
   "description": "Your PHP and Laravel code, made clear. See how it works together as a map, flowchart or sequence, and review your Git changes on it.",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "publisher": "faresElshinawy",
   "license": "MIT",
   "repository": {
@@ -118,8 +118,23 @@
       },
       {
         "view": "clarimap.list",
-        "when": "clarimap.state == noFeatures",
-        "contents": "No route uses the changed code. Look under Other changes and All changed files."
+        "when": "clarimap.state == onlyShared",
+        "contents": "All changed code is shared: four or more features use it.\n[Show the shared code](command:clarimap.pick?%5B%7B%22id%22%3A%22shared%22%7D%5D)"
+      },
+      {
+        "view": "clarimap.list",
+        "when": "clarimap.state == onlyOther",
+        "contents": "Only settings changed, or code was deleted that nothing used.\n[Show these changes](command:clarimap.pick?%5B%7B%22id%22%3A%22other%22%7D%5D)"
+      },
+      {
+        "view": "clarimap.list",
+        "when": "clarimap.state == onlyFiles",
+        "contents": "No PHP methods changed, only other files.\n[Show the changed files](command:clarimap.pick?%5B%7B%22id%22%3A%22files%22%7D%5D)"
+      },
+      {
+        "view": "clarimap.list",
+        "when": "clarimap.state == onlyTests",
+        "contents": "Only tests changed. Clarimap leaves test files out.\n[Show the last commit](command:clarimap.compareLast)\n[Compare a branch](command:clarimap.compareBranch)"
       },
       {
         "view": "clarimap.notes",
