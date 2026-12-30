@@ -552,6 +552,7 @@ final class RouteReader
             return;
         }
 
+        $end = $expr->getEndLine();
         $chain = [];
         while ($expr instanceof Expr\MethodCall) {
             array_unshift($chain, $expr);
@@ -580,9 +581,9 @@ final class RouteReader
             } elseif ($name === 'group') {
                 $this->group($call, $prefix, $controller, $middleware);
             } elseif (in_array($name, self::VERBS, true)) {
-                $this->route($call, $name, $prefix, $controller, $middleware);
+                $this->route($call, $name, $prefix, $controller, $middleware, $end);
             } elseif (in_array($name, ['resource', 'apiResource'], true)) {
-                $this->resource($call, $name, $prefix, $chain, $middleware);
+                $this->resource($call, $name, $prefix, $chain, $middleware, $end);
             }
         }
     }
@@ -616,7 +617,7 @@ final class RouteReader
         }
     }
 
-    private function route(Expr $call, string $verb, string $prefix, ?string $controller, array $middleware): void
+    private function route(Expr $call, string $verb, string $prefix, ?string $controller, array $middleware, int $end): void
     {
         $shift = $verb === 'match' ? 1 : 0;
         $action = Values::argument($call, 1 + $shift);
@@ -635,11 +636,11 @@ final class RouteReader
             $controller = null; // a closure
         }
 
-        $this->routes[] = ['verb' => strtoupper($verb), 'uri' => $this->join($prefix, $this->text(Values::argument($call, $shift))), 'controller' => $controller, 'method' => $method ?: null, 'line' => $call->getStartLine(), 'middleware' => $middleware];
+        $this->routes[] = ['verb' => strtoupper($verb), 'uri' => $this->join($prefix, $this->text(Values::argument($call, $shift))), 'controller' => $controller, 'method' => $method ?: null, 'line' => $call->getStartLine(), 'end' => $end, 'middleware' => $middleware];
     }
 
     /** @param list<Expr> $chain */
-    private function resource(Expr $call, string $kind, string $prefix, array $chain, array $middleware): void
+    private function resource(Expr $call, string $kind, string $prefix, array $chain, array $middleware, int $end): void
     {
         $controller = Values::classIn(Values::argument($call, 1));
         $methods = $kind === 'apiResource' ? array_diff_key(self::RESOURCE, ['create' => 1, 'edit' => 1]) : self::RESOURCE;
@@ -654,7 +655,7 @@ final class RouteReader
         }
 
         foreach ($methods as $method => [$verb, $end]) {
-            $this->routes[] = ['verb' => $verb, 'uri' => $this->join($prefix, $this->text(Values::argument($call, 0))) . $end, 'controller' => $controller, 'method' => $method, 'line' => $call->getStartLine(), 'middleware' => $middleware];
+            $this->routes[] = ['verb' => $verb, 'uri' => $this->join($prefix, $this->text(Values::argument($call, 0))) . $end, 'controller' => $controller, 'method' => $method, 'line' => $call->getStartLine(), 'end' => $end, 'middleware' => $middleware];
         }
     }
 

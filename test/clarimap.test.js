@@ -923,3 +923,74 @@ test('a trait that is added to a class is no import', async () => {
   const { one, sent } = await ownSession(folder);
   assert.deepEqual(last(sent, 'review').open[fileOf(one, name)].names, ['handle()', 'outside the methods']);
 });
+
+// ---------- route files ----------
+const ROUTES = {
+  'composer.json': '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }',
+  'routes/api.php': `<?php
+use App\\Web\\Orders;
+use Illuminate\\Support\\Facades\\Route;
+
+Route::middleware('auth')
+    ->prefix('v1')
+    ->group(function (): void {
+        Route::get('orders', [Orders::class, 'index'])
+            ->middleware('can:see')
+            ->name('orders.index');
+
+        Route::put('orders/{order}', [Orders::class, 'update']);
+        Route::get('old-orders', [Orders::class, 'index']);
+        Route::post('orders', [Orders::class, 'missing']);
+        Route::get('ping', fn () => 'pong');
+        Route::apiResource('refunds', \\App\\Web\\Refunds::class)->only(['index', 'store']);
+    });
+`,
+  'routes/other.php': "<?php\nRoute::get('one', [\\App\\Web\\Refunds::class, 'index']);\n",
+  'app/Web/Orders.php': '<?php\nnamespace App\\Web;\nclass Orders { public function index() {} public function update() {} }',
+  'app/Web/Refunds.php': '<?php\nnamespace App\\Web;\nclass Refunds { public function index() {} public function store() {} }',
+  'routes/mixed.php': "<?php\nfunction only_here() {\n    return 1;\n}\nRoute::get('mixed', [\\App\\Web\\Orders::class, 'index']);\n",
+};
+
+test('the card of a route file counts and lists its routes', async () => {
+  const { explorer } = await project(ROUTES), card = explorer.build('file routes/api.php').cards['routes/api.php'];
+  assert.equal(card.method, '7 routes');
+  assert.deepEqual(card.routes.map(({ name, title, missing }) => `${name} | ${title ?? '-'}${missing ? ' | missing' : ''}`), [
+    'GET /api/v1/orders | List orders', 'PUT /api/v1/orders/{order} | Update orders', 'GET /api/v1/old-orders | List orders', 'POST /api/v1/orders | Missing orders | missing',
+    'GET /api/v1/ping | -', 'GET /api/v1/refunds | List refunds', 'POST /api/v1/refunds | Create refunds']);
+  assert.equal(explorer.card('routes/other.php').method, '1 route');
+  assert.equal(explorer.card('routes/mixed.php').method, '1 route, 1 method');
+  assert.equal(explorer.card('app/Web/Orders.php').method, '2 methods');
+});
+
+test('each route of a file opens its own flow, also when two lead to the same method', async () => {
+  const { explorer } = await project(ROUTES), { routes } = explorer.card('routes/api.php');
+  for (const { id, name } of routes) { const flow = explorer.build(id); assert.equal(flow.id, id); assert.equal(flow.route, name); }
+  assert.ok(explorer.build(routes[2].id).cards['app\\web\\orders'], 'the second address of the same method has its controller too');
+  assert.equal(explorer.build('route GET /nowhere in routes/api.php'), null);
+});
+
+test('a line inside a route leads to that route', async () => {
+  const { explorer } = await project(ROUTES), at = (line, file = 'routes/api.php') => explorer.find(file, line);
+  for (const line of [8, 9, 10]) assert.equal(at(line), 'route GET /api/v1/orders in routes/api.php');
+  assert.equal(at(12), 'route PUT /api/v1/orders/{order} in routes/api.php');
+  assert.equal(at(13), 'route GET /api/v1/old-orders in routes/api.php');
+  assert.equal(at(16), 'file routes/api.php', 'a resource is several routes');
+  for (const line of [1, 5, 11, 17]) assert.equal(at(line), 'file routes/api.php');
+  assert.equal(at(5, 'routes/mixed.php'), 'route GET /mixed in routes/mixed.php');
+  assert.equal(at(3, 'routes/mixed.php'), 'method functions in routes/mixed.php::only_here');
+});
+
+test('a route file is connected to its controllers, also in the drawing of a folder', async () => {
+  const { explorer } = await project(ROUTES), links = explorer.links.filter((link) => link.from === 'routes/api.php');
+  assert.deepEqual(links.map(({ to, kinds, at, weak }) => [to, [...kinds].join(), at.length, weak]), [['app/Web/Orders.php', 'routes to', 4, false], ['app/Web/Refunds.php', 'routes to', 1, false]]);
+  assert.ok(explorer.build('folder routes').cards['routes/api.php'].groups.some((group) => group.closed === 'Uses 2 outside'));
+});
+
+test('after the memory was given back, "ready" waits for the next read', async () => {
+  const { one } = await twoChanges(memory()).then(({ session: found }) => ({ one: found }));
+  await one.ready;
+  one.free();
+  one.refresh(0);
+  await one.ready;
+  assert.ok(one.explorer.find('app/Services/OrderService.php', 1));
+});

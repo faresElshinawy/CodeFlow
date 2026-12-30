@@ -1,5 +1,5 @@
 // The flow of any folder, file or method, changed or not. An id says what to draw: "folder app/Services", "files app/Services"
-// (only those directly in it), "file app/X.php" or "method class::name". Ids are only looked up in what was read before, so an unknown one gives nothing.
+// (only those directly in it), "file app/X.php", "method class::name" or "route GET /orders in routes/api.php". Ids are only looked up in what was read before, so an unknown one gives nothing.
 
 const { count, diffRows } = require('./diff');
 const { shortName } = require('./features');
@@ -16,7 +16,7 @@ const isIn = (file, folder) => folder === ROOT || file.startsWith(`${folder}/`);
 const bare = (file) => file.split('/').at(-1).replace(/\.php$/, '');
 
 /** Links between files: Map("from|to" -> { from, to, kinds, at }). Naming a class is a weaker link than using it. */
-function fileLinks(linker) {
+function fileLinks(linker, routesOf) {
   const links = new Map();
   const add = (from, to, kind, number) => {
     if (!to || from === to) return;
@@ -40,6 +40,7 @@ function fileLinks(linker) {
       if (target && linker.files.get(found.file).facts.mentions[target.name]) add(found.file, target.file, 'receives', linker.files.get(found.file).facts.mentions[target.name]);
     }
   }
+  for (const [file, routes] of routesOf) for (const { key, route } of routes) add(file, (key ? linker.method(key) : linker.class(route.controller))?.file, 'routes to', route.line);
   for (const { from, to, line: number } of linker.includes()) add(from, to, 'includes', number);
   for (const [from, { facts }] of linker.files) for (const load of facts?.includes ?? []) { const to = linker.paths.find(from, load.file); if (to && linker.files.get(to).facts?.routes.length) add(from, to, 'loads the routes of', load.line); }
   for (const [file, { facts }] of linker.files) for (const [name, number] of Object.entries(facts?.mentions ?? {})) {
@@ -118,7 +119,7 @@ function layout(ids, links) {
 class Explorer {
   constructor(model, builder) { Object.assign(this, { model, builder, linker: model.linker }); }
 
-  get links() { return (this.all ??= fileLinks(this.linker)); }
+  get links() { return (this.all ??= fileLinks(this.linker, this.model.routesOf)); }
 
   /** The lines behind an arrow, with their text: [[file, number, text]]. */
   lines(links) {
@@ -133,10 +134,12 @@ class Explorer {
     return { folders: [...folders].sort(), files: files.sort() };
   }
 
-  /** The id for a place in the project: the method on that line, or else the file or folder. */
+  /** The id for a place in the project: the route or method on that line, or else the file or folder. */
   find(place, line) {
     const entry = this.linker.files.get(place);
     if (!entry) return this.linker.files.size && [...this.linker.files.keys()].some((file) => isIn(file, place || ROOT)) ? `folder ${place || ROOT}` : null;
+    const routes = line ? (this.model.routesOf.get(place) ?? []).filter(({ route }) => route.line <= line && line <= route.end) : [];
+    if (routes.length) return new Set(routes.map(({ key, place: id }) => key ?? id)).size === 1 ? routes[0].place : `file ${place}`; // one line can make several routes: a resource
     if (line) for (const found of [...(entry.facts?.classes ?? []), { name: `functions in ${place}`, methods: entry.facts?.functions ?? [] }]) {
       for (const method of found.methods) if (method.line <= line && line <= method.end) return `method ${this.linker.find(found.name, method.name) ?? `${found.name}::${method.name}`.toLowerCase()}`;
     }
@@ -146,10 +149,16 @@ class Explorer {
   }
 
   build(id, names = false) {
-    const [, kind, name] = /^(folder|files|file|method|changed) (.+)$/.exec(id) ?? [];
+    const [, kind, name] = /^(folder|files|file|method|changed|route) (.+)$/.exec(id) ?? [];
     if (kind === 'method') return this.method(id, name);
+    if (kind === 'route') return this.route(id);
     if (kind === 'file') return this.linker.files.has(name) ? this.file(id, name) : null;
     return kind ? this.folder(id, name, names, kind === 'files', kind === 'changed') : null;
+  }
+
+  route(id) {
+    for (const routes of this.model.routesOf.values()) for (const one of routes) if (one.place === id) return { ...this.builder.build(one), id };
+    return null;
   }
 
   method(id, key) {
@@ -161,14 +170,16 @@ class Explorer {
     return { ...this.builder.build({ id, key, title, subtitle: `${file}:${method.line}${users.length ? '' : '. No use of it was found.'}` }), id };
   }
 
-  /** A card for a whole file. Its popup lists the methods. */
+  /** A card for a whole file. Its popup lists the routes and methods. */
   card(file, more) {
     const { facts } = this.linker.files.get(file), main = facts?.classes[0], fileId = this.model.files.findIndex((one) => one.path === file), change = this.model.files[fileId];
     const methods = [...(facts?.classes ?? []).flatMap((found) => found.methods.map((method) => [found.name, method])), ...[...(facts?.functions ?? []), ...(this.linker.script(file) ? [facts.script] : [])].map((method) => [`functions in ${file}`, method])]
       .map(([owner, method]) => { const key = `${owner.toLowerCase()}::${method.name.toLowerCase()}`; return { id: `method ${key}`, name: callName(method.name), state: this.model.changed.get(key)?.state }; });
+    const routes = (this.model.routesOf.get(file) ?? []).map(({ key, route, title, place, missing }) => ({ id: place, name: `${route.verb} ${route.uri}`, title: title === `${route.verb} ${route.uri}` ? undefined : title, missing, state: this.model.changed.get(key)?.state }));
+    const some = (list, name) => `${list.length} ${name}${list.length === 1 ? '' : 's'}`;
     return {
       whole: true, flow: `file ${file}`, type: facts?.routes.length ? 'route' : this.linker.script(file) && !main ? 'script' : main ? this.builder.type(this.linker.class(main.name)) : 'helper', label: main && !facts.routes.length ? this.builder.label(this.linker.class(main.name)) : undefined,
-      name: main ? shortName(main.name) : bare(file), method: methods.length === 1 ? '1 method' : `${methods.length} methods`, methods, file, line: main?.line ?? 1, fileId, unknown: 0,
+      name: main ? shortName(main.name) : bare(file), method: [routes.length && some(routes, 'route'), (methods.length || !routes.length) && some(methods, 'method')].filter(Boolean).join(', '), routes, methods, file, line: main?.line ?? 1, fileId, unknown: 0,
       ...(change && { state: change.state, ...count(change.rows ??= diffRows(change.oldText ?? '', change.newText ?? '')) }), ...more,
     };
   }

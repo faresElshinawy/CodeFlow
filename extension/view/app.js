@@ -6,7 +6,7 @@
   const view = { review: { methods: new Set(), open: [], features: new Set(), notes: [] }, writing: null, version: 0, list: null, pick: null, flow: null, open: new Set(), popup: null, ...vscode.getState() };
   view.open = new Set(); view.past = [];
   Object.assign(view, { trail: [], leads: new Map(), see: null, all: new Set() }); // where one came from in the window, where names lead, and what was asked for
-  const isPlace = (id) => /^(folder|files|file|method|changed) /.test(id ?? '');
+  const isPlace = (id) => /^(folder|files|file|method|changed|route) /.test(id ?? '');
   const ask = (message) => vscode.postMessage(message);
   const remember = () => vscode.setState({ pick: view.pick });
   /** Tells a screen reader what happened, without moving the focus. */
@@ -282,11 +282,12 @@
 
   const flowButton = (card) => card.flow && card.flow !== view.pick && tool('Show its flow', () => { popup.close(); pick(card.flow); }, { id: 'showFlow' });
   const openButton = (target, old) => tool(old ? 'Open old file' : 'Open file', () => { popup.close(); ask({ type: 'open', ...target }); }), diffButton = (target) => tool('Open diff', () => { popup.close(); ask({ type: 'compare', ...target }); });
-  /** A whole file: its methods, each of which can be drawn. */
+  /** A whole file: its routes and methods, each of which can be drawn. */
   const showWhole = (id, card) => present(head(card.type, card.name, card.file, card.state && card),
     tools(card.fileId >= 0 && el('button', { id: 'whole', onclick: () => ask({ type: 'file', id: card.fileId, version: view.version }) }, 'Show changes'), openButton({ card: id }), flowButton(card)),
-    el('p', { class: 'info' }, card.methods.length ? 'Its methods. Click one to see its flow.' : 'This file has no methods.'),
-    el('ul', { class: 'at' }, ...card.methods.map((method) => el('li', {}, el('button', { onclick: () => { popup.close(); pick(method.id); } }, el('code', {}, method.state && stateDot(method.state), ` ${method.name}`))))),
+    el('p', { class: 'info' }, card.routes.length || card.methods.length ? `Its ${[card.routes.length && 'routes', card.methods.length && 'methods'].filter(Boolean).join(' and ')}. Click one to see its flow.` : 'This file has no methods.'),
+    el('ul', { class: 'at' }, ...[...card.routes, ...card.methods].map(({ id: place, name, title, state, missing }) => el('li', {}, el('button', { onclick: () => { popup.close(); pick(place); } },
+      title && el('b', {}, state && stateDot(state), title), el('code', {}, !title && state && stateDot(state), ` ${name}`), missing && el('small', { class: 'missing' }, 'The project has no such method.'))))),
     foot(id, card.fileId >= 0 && reviewButton(fileDone(card.fileId), { file: card.fileId })));
 
   const showCard = (id, card) => {

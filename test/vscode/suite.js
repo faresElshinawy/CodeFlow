@@ -13,6 +13,7 @@ exports.run = async () => {
   const extension = vscode.extensions.getExtension('faresElshinawy.code-clarimap'), root = vscode.workspace.workspaceFolders[0].uri.fsPath;
   const { current, sideBar } = await extension.activate();
   let session, receive;
+  const SERVICE = 'app/Services/OrderService.php';
 
   await step('the command opens the panel', async () => {
     await vscode.commands.executeCommand('clarimap.show');
@@ -67,9 +68,34 @@ exports.run = async () => {
     await vscode.commands.executeCommand('clarimap.showMethod');
     await until('the method', () => session.flow?.id === 'method app\\services\\pricemap::price');
   });
+  await step('the route at the cursor is drawn', async () => {
+    const editor = await vscode.window.showTextDocument(vscode.Uri.file(path.join(root, 'routes/api.php'))), line = editor.document.getText().split('\n').findIndex((text) => text.includes("'cancel'"));
+    editor.selection = new vscode.Selection(line, 0, line, 0);
+    await vscode.commands.executeCommand('clarimap.showMethod');
+    await until('the route', () => session.flow?.id === 'route PUT /api/orders/{order}/cancel in routes/api.php');
+    await vscode.commands.executeCommand('clarimap.showFile');
+    await until('the whole file', () => session.flow?.id === 'file routes/api.php');
+    assert.equal(session.flow.cards['routes/api.php'].method, '5 routes');
+  });
+  await step('a changed file of Source Control is drawn, or else its change is shown', async () => {
+    const pick = (name) => vscode.commands.executeCommand('clarimap.showPlace', { resourceUri: vscode.Uri.file(path.join(root, name)) }), asked = [], { answer } = session;
+    await pick(SERVICE); await until('the file', () => session.flow?.id === `file ${SERVICE}`);
+    session.answer = (message) => { asked.push(message); return answer.call(session, message); };
+    try {
+      for (const name of ['docs/orders.yaml', 'app/Services/OldMath.php']) { await pick(name); await until(name, () => asked.some((one) => one.type === 'file' && session.model.files[one.id].path === name)); }
+    } finally { delete session.answer; }
+    await pick(SERVICE); await until('the file again', () => session.flow?.id === `file ${SERVICE}`);
+  });
+  await step('"Observe in Clarimap" stands in every right-click menu', async () => {
+    const { menus, commands } = extension.packageJSON.contributes;
+    for (const [menu, command] of [['explorer/context', 'showPlace'], ['editor/title/context', 'showPlace'], ['scm/resourceState/context', 'showPlace'], ['editor/context', 'showMethod']]) {
+      assert.ok(menus[menu].some((one) => one.command === `clarimap.${command}`), menu);
+      assert.equal(commands.find((one) => one.command === `clarimap.${command}`).title, 'Observe in Clarimap');
+    }
+  });
   await step('the new commands are in the menus', async () => {
     const all = await vscode.commands.getCommands(true);
-    for (const name of ['show', 'choose', 'showPlace', 'showMethod', 'pick', 'deleteAll', 'menuOpen', 'menuTick']) assert.ok(all.includes(`clarimap.${name}`), name);
+    for (const name of ['show', 'choose', 'showPlace', 'showMethod', 'showFile', 'pick', 'deleteAll', 'menuOpen', 'menuTick']) assert.ok(all.includes(`clarimap.${name}`), name);
   });
   await step('saving a file refreshes the diagram', async () => {
     const file = vscode.Uri.file(path.join(root, 'app/Models/Customer.php')), document = await vscode.workspace.openTextDocument(file), edit = new vscode.WorkspaceEdit();
@@ -82,7 +108,7 @@ exports.run = async () => {
     fs.appendFileSync(path.join(root, 'docs/orders.yaml'), 'more: 1\n');
     await until('the new text', () => session.model.files.find((file) => file.path === 'docs/orders.yaml')?.newText.includes('more'));
   });
-  const SERVICE = 'app/Services/OrderService.php', full = path.join(root, SERVICE), read = (file = full) => fs.readFileSync(file, 'utf8');
+  const full = path.join(root, SERVICE), read = (file = full) => fs.readFileSync(file, 'utf8');
   const file = (name) => session.model.files.findIndex((one) => one.path === name), message = (type, name) => ({ type, file: file(name), version: session.turn });
   const asked = []; let agree = false;
   current().confirm = async (...question) => { asked.push(question.join(' ')); return agree; };
@@ -206,6 +232,14 @@ exports.run = async () => {
     assert.equal(session.memory().files, 0);
     await wait(500); await vscode.commands.executeCommand('clarimap.list.focus');
     await until('the project to be read again', () => session.model && sideBar.sections.list.top.length);
+  });
+  await step('a right-click works after the memory was given back', async () => {
+    current().panel?.dispose(); await vscode.commands.executeCommand('workbench.action.closeSidebar');
+    await until('nobody to look', () => !sideBar.visible && !current().panel);
+    current().rest(50); await until('the memory to be free', () => !session.model);
+    await vscode.commands.executeCommand('clarimap.showPlace', vscode.Uri.file(path.join(root, 'app', 'Jobs')));
+    await until('the folder', () => session.flow?.id === 'folder app/Jobs');
+    current().panel.dispose(); await vscode.commands.executeCommand('clarimap.list.focus');
   });
   await step('a folder can be drawn with the panel closed', async () => {
     await vscode.commands.executeCommand('clarimap.showPlace', vscode.Uri.file(path.join(root, 'app', 'Models')));
