@@ -948,6 +948,7 @@ Route::middleware('auth')
   'routes/other.php': "<?php\nRoute::get('one', [\\App\\Web\\Refunds::class, 'index']);\n",
   'app/Web/Orders.php': '<?php\nnamespace App\\Web;\nclass Orders { public function index() {} public function update() {} }',
   'app/Web/Refunds.php': '<?php\nnamespace App\\Web;\nclass Refunds { public function index() {} public function store() {} }',
+  'routes/several.php': "<?php\nRoute::match(['put', 'PATCH'], 'both/{id}', [\\App\\Web\\Orders::class, 'update']);\nRoute::match(VERBS, 'some', [\\App\\Web\\Orders::class, 'index']);\n",
   'routes/mixed.php': "<?php\nfunction only_here() {\n    return 1;\n}\nRoute::get('mixed', [\\App\\Web\\Orders::class, 'index']);\n",
 };
 
@@ -960,6 +961,11 @@ test('the card of a route file counts and lists its routes', async () => {
   assert.equal(explorer.card('routes/other.php').method, '1 route');
   assert.equal(explorer.card('routes/mixed.php').method, '1 route, 1 method');
   assert.equal(explorer.card('app/Web/Orders.php').method, '2 methods');
+});
+
+test('a route for several verbs names them', async () => {
+  const { explorer } = await project(ROUTES);
+  assert.deepEqual(explorer.card('routes/several.php').routes.map(({ name }) => name), ['PUT|PATCH /both/{id}', 'MATCH /some']);
 });
 
 test('each route of a file opens its own flow, also when two lead to the same method', async () => {
@@ -1055,4 +1061,94 @@ test('the line of a model that is not saved any more is shown as it was', async 
   const { cards, card } = await callsAfter(service('        return $this->bank->book();')), bill = cards[card.lost.find((id) => /Bill/.test(id))];
   assert.deepEqual([bill.code, bill.file, bill.line, bill.gone], ['-$bill->delete();', 'app/Services/PayService.php', 9, true]);
   assert.deepEqual([bill.note, bill.fileId >= 0], ['This line was removed.', true]);
+});
+
+// ---------- listeners that Laravel finds by itself ----------
+const LISTENING = {
+  'composer.json': '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }',
+  'bootstrap/app.php': '<?php\nuse Illuminate\\Foundation\\Application;\nreturn Application::configure(basePath: dirname(__DIR__))->withRouting(web: "x")->create();\n',
+  'app/Events/Paid.php': '<?php\nnamespace App\\Events;\nclass Paid {}',
+  'app/Events/Sent.php': '<?php\nnamespace App\\Events;\nclass Sent {}',
+  'app/Shop.php': '<?php\nnamespace App;\nclass Shop {\n    public function pay() { event(new Events\\Paid()); }\n    public function send() { event(new Events\\Sent()); }\n}',
+  'app/Listeners/Thank.php': '<?php\nnamespace App\\Listeners;\nuse App\\Events\\{Paid, Sent};\nclass Thank { public function handle(Paid|Sent $event) {} private function handleSecret(Paid $event) {} }',
+  'app/Listeners/Deep/Report.php': '<?php\nnamespace App\\Listeners\\Deep;\nclass Report { public function handlePaid(\\App\\Events\\Paid $event) {} public function handleSent(\\App\\Events\\Sent $event) {} public function other(\\App\\Events\\Paid $event) {} }',
+  'app/Listeners/Base.php': '<?php\nnamespace App\\Listeners;\nabstract class Base { public function handle(\\App\\Events\\Paid $event) {} }',
+  'app/Services/NoListener.php': '<?php\nnamespace App\\Services;\nclass NoListener { public function handle(\\App\\Events\\Paid $event) {} }',
+  'app/Domain/Bills/Listeners/Book.php': '<?php\nnamespace App\\Domain\\Bills\\Listeners;\nclass Book { public function __invoke(\\App\\Events\\Paid $event) {} }',
+};
+const heard = async (files) => { const { model } = await project({ ...LISTENING, ...files }); return ['pay', 'send'].map((name) => model.linker.steps(`app\\shop::${name}`).filter((step) => step.kind === 'triggers').map((step) => step.to.split('\\').at(-1)).sort().join()); };
+const app = (more) => ({ 'bootstrap/app.php': LISTENING['bootstrap/app.php'].replace('->create()', `${more}->create()`) });
+
+test('listeners in app/Listeners are found by the type of the event, as Laravel does it', async () => {
+  assert.deepEqual(await heard({}), ['report::handlepaid,thank::handle', 'report::handlesent,thank::handle']);
+});
+
+test('other folders replace app/Listeners, and discovery can be off', async () => {
+  assert.deepEqual(await heard(app("->withEvents(discover: [__DIR__.'/../app/Domain/*/Listeners'])")), ['book::__invoke', '']);
+  assert.deepEqual(await heard(app("->withEvents([app_path('Domain/Bills/Listeners'), base_path('app/Listeners/Deep')])")), ['book::__invoke,report::handlepaid', 'report::handlesent']);
+  assert.deepEqual(await heard(app('->withEvents(discover: false)')), ['', '']);
+  assert.deepEqual(await heard(app('->withEvents()')), ['report::handlepaid,thank::handle', 'report::handlesent,thank::handle']);
+});
+
+test('an older project finds no listeners by itself, unless its provider says so', async () => {
+  const old = { 'bootstrap/app.php': '<?php\n$app = new Illuminate\\Foundation\\Application(dirname(__DIR__));\nreturn $app;\n' };
+  const provider = (body) => ({ ...old, 'app/Providers/EventServiceProvider.php': `<?php\nnamespace App\\Providers;\nclass EventServiceProvider extends \\Illuminate\\Foundation\\Support\\Providers\\EventServiceProvider { ${body} }` });
+  assert.deepEqual(await heard(old), ['', '']);
+  assert.deepEqual(await heard(provider('protected static $shouldDiscoverEvents = true;')), ['', ''], 'Laravel ignores this in a provider of the project');
+  assert.deepEqual(await heard(provider('public function shouldDiscoverEvents(): bool { return false; }')), ['', '']);
+  assert.deepEqual(await heard(provider('public function shouldDiscoverEvents(): bool { return true; }')), ['report::handlepaid,thank::handle', 'report::handlesent,thank::handle']);
+  assert.deepEqual(await heard(provider("public function shouldDiscoverEvents() { return true; } protected function discoverEventsWithin() { return [$this->app->path('Domain/Bills/Listeners')]; }")), ['book::__invoke', '']);
+});
+
+test('a listener can be registered with its method, and is drawn once when it is found twice', async () => {
+  const provider = { 'app/Providers/EventServiceProvider.php': '<?php\nnamespace App\\Providers;\nuse App\\Events\\{Paid, Sent};\nclass EventServiceProvider {\n    protected $listen = [Paid::class => [\\App\\Listeners\\Thank::class, "App\\\\Services\\\\NoListener@handle", [\\App\\Listeners\\Deep\\Report::class, "other"]]];\n    public function boot() { \\Illuminate\\Support\\Facades\\Event::listen(Sent::class, \\App\\Listeners\\Deep\\Report::class . "@handleSent"); }\n}' };
+  assert.deepEqual(await heard({ ...provider, ...app('->withEvents(discover: false)') }), ['nolistener::handle,report::other,thank::handle', 'report::handlesent']);
+  assert.deepEqual(await heard(provider), ['nolistener::handle,report::handlepaid,report::other,thank::handle', 'report::handlesent,thank::handle']);
+});
+
+// ---------- abort ----------
+test('abort() ends the request, also with a condition and inside a transaction', async () => {
+  const { explorer } = await project({ 'app/Pay.php': `<?php
+namespace App\\Services;
+class PayService {
+    public function __construct(private StockService $stock) {}
+    public function run($bill, $user) {
+        abort_if($bill->paid, 409, 'Paid already.');
+        abort_unless($user->can('pay'), \\Illuminate\\Http\\Response::HTTP_FORBIDDEN);
+        return DB::transaction(function () use ($bill) {
+            if (! $this->stock->has($bill)) {
+                abort(422, __('stock.empty'));
+            }
+            $this->stock->take($bill);
+        });
+    }
+    public function closed() { $this->stock->has(1); return abort(404); }
+}`, 'app/Stock.php': '<?php\nnamespace App\\Services;\nclass StockService { public function has($x) { return true; } public function take($x) {} }' });
+  const { chart } = explorer.build('method app\\services\\payservice::run'), asks = chart.filter((item) => item.ask).map(({ ask, yes, bad }) => [ask, yes, bad]);
+  assert.deepEqual(asks, [['$bill->paid', 'stops with 409: Paid already.', true], ["not ($user->can('pay'))", 'stops with HTTP_FORBIDDEN', true], ['! $this->stock->has($bill)', "stops with 422: __('stock.empty')", true]]);
+  const end = explorer.build('method app\\services\\payservice::closed').chart.at(-1);
+  assert.deepEqual([end.end, end.bad], ['stops with 404', true]);
+});
+
+// ---------- all routes ----------
+test('all starting points are listed by controller, and each one opens', async () => {
+  const { session: one, sent } = session(root); await one.refresh(0);
+  const all = one.starts();
+  assert.deepEqual(all.map(({ name, starts }) => [name, starts.map(({ title, address }) => `${title} | ${address}`)]), [
+    ['OrderController', ['Cancel order | PUT /api/orders/{order}/cancel', 'Gone order | DELETE /api/orders/{order}', 'List orders | GET /api/orders']],
+    ['RefundController', ['Create refund | POST /api/refunds', 'List refunds | GET /api/refunds']]]);
+  assert.ok(!JSON.stringify(sent).includes('List refunds'), 'the diagram does not get the whole list');
+  const [cancel, gone] = all[0].starts;
+  assert.equal(cancel.id, 'app\\http\\controllers\\ordercontroller::cancel', 'a changed route opens in the review');
+  assert.equal(gone.id, 'route DELETE /api/orders/{order} in routes/api.php');
+  one.answer({ type: 'explore', id: gone.id }); assert.equal(sent.at(-1).flow.route, 'DELETE /api/orders/{order}');
+});
+
+test('commands and scheduled jobs are starting points too, pages of plain PHP only without routes', async () => {
+  const groups = async (files) => { const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'clarimap-starts-')); test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); write(folder, files); const { session: one } = session(folder); await one.refresh(0); return one.starts().map(({ name }) => name); };
+  assert.ok((await groups(plain)).some((name) => /^Scripts in/.test(name)));
+  assert.deepEqual(await groups({ ...ROUTES, 'public/index.php': '<?php\nfoo(1);\nfunction foo($x) {}\n' }), ['Orders', 'Refunds', 'Routes without a controller']);
+  const folder = ownProject(), { session: one, sent } = session(folder); await one.refresh(0);
+  const list = one.starts().flatMap(({ name, starts }) => starts.map((start) => ({ ...start, name })));
+  for (const start of list) { one.answer({ type: /^(method|route) /.test(start.id) ? 'explore' : 'feature', id: start.id }); assert.ok(sent.at(-1).flow, start.id); }
 });

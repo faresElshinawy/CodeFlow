@@ -130,6 +130,22 @@ class Session {
     };
   }
 
+  /**
+   * Where the project starts: all routes, commands and scheduled jobs, changed or not, by controller. A project without routes starts in its
+   * pages of plain PHP. Not part of the
+   * message for the diagram, because a large project has thousands. A changed one leads to its place in the review.
+   */
+  starts() {
+    const { features, routesOf, listed } = this.model, changed = new Set(listed), groups = new Map();
+    const add = (group, one) => groups.set(group, [...(groups.get(group) ?? []), one]);
+    for (const routes of routesOf.values()) for (const { id, title, group, place, route } of routes) {
+      const feature = features.get(id), address = `${route.verb} ${route.uri}`;
+      add(group, { id: changed.has(feature) && feature.route.verb === route.verb && feature.route.uri === route.uri ? id : place, title, address, route: true });
+    }
+    for (const feature of features.values()) if (!feature.route && (feature.byItself || !routesOf.size)) add(feature.group, { id: changed.has(feature) ? feature.id : `method ${feature.key}`, title: feature.title, address: feature.subtitle ?? '' });
+    return [...groups].map(([name, starts]) => ({ name, starts: starts.sort((a, b) => a.title.localeCompare(b.title)) })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   textOf(path, side) {
     const file = this.model.files.find((one) => (side === 'old' ? one.oldPath : one.path) === path);
     return (side === 'old' ? file?.oldText : file?.newText ?? this.model.linker.files.get(path)?.text) ?? undefined;

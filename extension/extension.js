@@ -1,5 +1,5 @@
 const vscode = require('vscode'), path = require('path');
-const { openProject, choose, textOf, OLD, THEN } = require('./project');
+const { openProject, choose, findRoute, textOf, OLD, THEN } = require('./project');
 const { SideBar } = require('./sideBar');
 
 function activate(context) {
@@ -54,6 +54,7 @@ function activate(context) {
     showPlace: (what) => draw(what ?? editor()?.document.uri),
     showFile: () => draw(editor()?.document.uri),
     showMethod: () => draw(editor()?.document.uri, (editor()?.selection.active.line ?? 0) + 1),
+    findRoute: async () => { const found = await need(); if (found) await findRoute(found); },
     choose: async () => { const found = await need(); if (found) await choose(found); },
     pick: async (what) => { const found = await need(); if (found) await (what.note ? found.receive({ type: 'open', note: what.note }) : found.go(what)); },
     refresh: async () => (await need())?.session.refresh(0),

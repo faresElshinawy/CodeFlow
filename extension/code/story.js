@@ -48,6 +48,7 @@ class Story {
     const read = (outline) => outline.flatMap(([kind, ...rest]) => {
       if (kind === 'do') return take(...rest);
       const [text, first, last, inside, otherwise] = rest;
+      if (kind === 'stop') return [...take(first, last), { leave: `stops with ${cut(text) || 'an error'}`, bad: true }];
       if (kind === 'return' || kind === 'throw') return [...take(first, last).filter((item) => kind === 'return' || item.kind !== 'creates'), { leave: `${kind}s ${kind === 'throw' ? cut(text.replace(/^new /, '')) : cut(text)}`.trim(), bad: kind === 'throw' || /error|fail|invalid|refus|denied/i.test(text) }];
       if (kind === 'loop') { const rows = read(inside); return [...take(first, last), ...(rows.length ? [{ loop: `for each of ${cut(text)}`, rows }] : [])]; }
       const before = take(first, last), yes = read(inside), no = read(otherwise);

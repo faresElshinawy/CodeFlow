@@ -57,6 +57,7 @@ class SideBar {
       shared: new Section('clarimap.shared', 'Changed code that more than three features use.'),
       other: new Section('clarimap.other', 'Changed code that no route reaches.'),
       files: new Section('clarimap.files'),
+      routes: new Section('clarimap.routes'),
       notes: new Section('clarimap.notes'),
     };
     this.clear();
@@ -78,6 +79,16 @@ class SideBar {
     else if (message.type === 'failed') view.message = `The changes could not be read: ${message.text}`;
     else if (message.type === 'list') { this.list = message.list; this.problem = message.problem?.text; } // `review` follows at once
     else if (message.type === 'review' && this.list) { this.review = message; this.build(); }
+  }
+
+  /** All routes, by controller. Only when the project was read: a tick changes nothing here. */
+  buildStarts(groups) {
+    const all = groups.flatMap(({ starts }) => starts), routes = all.filter((one) => one.route).length;
+    this.sections.routes.show(groups.map(({ name, starts }) => ({
+      id: name, label: name, icon: 'symbol-class', closed: true, description: String(starts.length), spoken: `${name}, ${starts.length}`,
+      children: starts.map(({ id, title, address }) => ({ id, label: title, icon: 'type-hierarchy-sub', description: address === title ? undefined : address, tooltip: address === title ? title : `${title}\n${address}`, go: { id } })),
+    })), { description: String(all.length), message: all.length ? undefined : 'No routes were found in this project.' });
+    this.sections.routes.view.title = routes || !all.length ? 'All routes' : 'All starting points';
   }
 
   build() {
