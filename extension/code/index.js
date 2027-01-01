@@ -5,6 +5,7 @@ const os = require('os'), zlib = require('zlib'), { promisify } = require('util'
 const fs = require('fs/promises'), path = require('path'), { createHash } = require('crypto');
 const { Talk } = require('../run');
 const { isRead } = require('./files');
+const { wayOf } = require('./php');
 
 const hash = (text) => createHash('sha1').update(text).digest('base64');
 const deflate = promisify(zlib.deflateRaw);
@@ -103,6 +104,15 @@ class Index {
     return { version, text };
   }
 
+  /** How to start PHP. It is asked once, and again only after it failed or another PHP was chosen. */
+  way() {
+    if (this.start?.php !== this.php) {
+      const start = this.start = { php: this.php, way: wayOf(this.php) };
+      start.way.catch(() => { if (this.start === start) this.start = null; });
+    }
+    return this.start.way;
+  }
+
   /** Takes one answer of a helper: { key, facts } or { key, error }. */
   take(line) {
     const { key, facts, error } = JSON.parse(line);
@@ -147,11 +157,12 @@ class Helpers {
 
   /** Another helper starts when the others have enough to do. */
   async read(key, text) {
+    const way = await this.index.way();
+    if (this.closed) throw new Error('reading was stopped'); // nobody would end a helper that starts now
     this.limit ??= Helpers.count(this.files);
     const free = this.all.find((helper) => helper.waiting.length < 2);
     if (!free && this.all.length < this.limit.count) {
-      // -n: no php.ini, so no debugger and no file that is loaded before the script
-      this.all.push(new Talk(this.index.php, ['-n', '-d', 'memory_limit=1G', '-d', 'display_errors=stderr', path.join(__dirname, 'reader.php')], { cwd: __dirname, signal: this.signal }));
+      this.all.push(new Talk(this.index.php, [...way, '-d', 'memory_limit=1G', '-d', 'display_errors=stderr', path.join(__dirname, 'reader.php')], { cwd: __dirname, signal: this.signal, env: { XDEBUG_MODE: 'off' } }));
       this.index.helpers = this.all.length;
       if (this.all.length === 1) this.index.onSlow?.(this.limit.slow);
     }
@@ -159,7 +170,7 @@ class Helpers {
     this.index.take(await helper.ask(JSON.stringify({ key, code: text })));
   }
 
-  close() { for (const helper of this.all) helper.end(); this.all = []; this.index.helpers = 0; }
+  close() { this.closed = true; for (const helper of this.all) helper.end(); this.all = []; this.index.helpers = 0; }
 }
 
 module.exports = { Index, Helpers, unpack };

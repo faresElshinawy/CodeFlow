@@ -1,5 +1,10 @@
 # Changes
 
+## 1.4.1
+
+- Fixed: on Ubuntu and Debian no code could be read: "Undefined constant T_THROW". Their PHP keeps a part that Clarimap needs, `tokenizer`, in a file of its own, and Clarimap now loads it.
+- If a PHP really has no `tokenizer`, Clarimap says so.
+
 ## 1.4.0
 
 - **Every changed class can be reviewed as a feature**, also without a route: Filament resources and pages, Livewire components, listeners, jobs, observers, seeders, models, service providers and other code. Clarimap goes up through the callers to where the code starts, and draws it from there.

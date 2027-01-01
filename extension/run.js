@@ -21,9 +21,9 @@ function run(program, args, { cwd, input, env, signal, timeout = 60000 } = {}) {
 
 /** A program that answers every line it gets with one line. */
 class Talk {
-  constructor(program, args, { cwd, signal, timeout = 60000 } = {}) {
+  constructor(program, args, { cwd, env, signal, timeout = 60000 } = {}) {
     Object.assign(this, { program, timeout, waiting: [], rest: [], problems: [] });
-    const child = this.child = spawn(program, args, { cwd, env: process.env, windowsHide: true, signal });
+    const child = this.child = spawn(program, args, { cwd, env: { ...process.env, ...env }, windowsHide: true, signal });
     child.stdout.on('data', (part) => this.hear(part));
     child.stderr.on('data', (part) => this.problems.push(part));
     child.stdin.on('error', () => {});
