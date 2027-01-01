@@ -18,7 +18,7 @@ Open **Extensions** in VS Code (Ctrl+Shift+X), search for **Code Clarimap** and 
 code --install-extension faresElshinawy.code-clarimap
 ```
 
-You need VS Code 1.90 or newer, Git, and PHP 8.1 or newer. If PHP is not in your PATH, set `clarimap.phpPath` in your user settings.
+It is tested on Windows and Ubuntu. You need VS Code 1.90 or newer, Git, and PHP 8.1 or newer. If PHP is not in your PATH, set `clarimap.phpPath` in your user settings.
 
 ## Review your changes
 
@@ -217,6 +217,7 @@ Cards, arrows and lines have names for screen readers.
 |---|---|
 | No Clarimap icon | Reload the window. If VS Code does not trust the folder, run **Workspaces: Manage Workspace Trust** |
 | "PHP was not found" | Set `clarimap.phpPath` in your user settings to the full path of your PHP program |
+| "This PHP has no tokenizer extension" | On Ubuntu and Debian: `sudo phpenmod tokenizer`. On other systems install it, for example the package `php-tokenizer`, or set `clarimap.phpPath` to another PHP |
 | "Nothing is uncommitted" | Click **Show the last commit** |
 | "Calls could not be followed" | The code does not say which class a value has. A type, or a comment such as `@return Collection<int, Order>`, helps |
 
@@ -270,6 +271,7 @@ There is nothing to build. After a change, pack and install again.
 
 ```bash
 node --test test/clarimap.test.js                   # needs Node 18, PHP and Git
+sh test/linux.sh                                     # the same on a clean Ubuntu, needs Docker
 node test/vscode/run.js "C:/path/to/Code.exe"        # opens a separate VS Code for a few seconds
 ```
 

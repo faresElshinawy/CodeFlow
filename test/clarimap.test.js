@@ -1216,3 +1216,28 @@ test('what is left out is said: only files, only tests', async () => {
   const files = await lonely({ 'README.md': 'two\n' }); assert.deepEqual([files.list.groups, files.list.other, files.list.files.length], [[], [], 1]);
   const tests = await lonely({ 'tests/ATest.php': '<?php\nclass ATest { public $x; }\n' }); assert.deepEqual([tests.list.files.length, tests.list.tests], [0, 1]);
 });
+
+// ---------- starting PHP ----------
+const { wayOf, WAYS } = require('../extension/code/php');
+const phpThat = (...answers) => { const asked = []; return { asked, ask: async (args) => { asked.push(args.slice(0, -2)); const answer = answers[asked.length - 1]; if (answer instanceof Error) throw answer; return answer; } }; };
+
+test('PHP is started without its settings if it can read code that way, and else with what it needs', async () => {
+  for (const [answers, way] of [[['yes'], 0], [['no', 'yes'], 1], [['no', 'Warning: Unable to load dynamic library\nno', 'yes'], 2], [['no', new Error('it stopped'), '\nWarning: old file\nyes\n'], 2]]) {
+    const { asked, ask } = phpThat(...answers);
+    assert.deepEqual(await wayOf('php', ask), WAYS[way]); assert.deepEqual(asked, WAYS.slice(0, way + 1));
+  }
+});
+
+test('a PHP that can not read code is named, and a program that is not PHP is not blamed for it', async () => {
+  await assert.rejects(wayOf('php', phpThat('no', 'no', 'no').ask), /^Error: This PHP has no "tokenizer" extension/);
+  await assert.rejects(wayOf('php', phpThat(new Error('bad option -n'), new Error('two'), new Error('three')).ask), /^Error: bad option -n$/);
+  const missing = Object.assign(new Error('spawn nophp ENOENT'), { code: 'ENOENT' }), { asked, ask } = phpThat(missing);
+  await assert.rejects(wayOf('nophp', ask), missing); assert.equal(asked.length, 1);
+});
+
+test('the real PHP is asked once, and again after another one was chosen or it failed', async () => {
+  const index = new Index(), way = index.way(); assert.equal(index.way(), way); assert.ok(WAYS.includes(await way));
+  index.php = 'no-such-php'; await assert.rejects(index.way(), { code: 'ENOENT' });
+  const again = index.way(); assert.notEqual(again, way); await assert.rejects(again, { code: 'ENOENT' });
+  index.php = 'php'; assert.ok(WAYS.includes(await index.way()));
+});
